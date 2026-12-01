@@ -10,8 +10,9 @@ RUN corepack enable && corepack prepare pnpm@latest --activate
 FROM base AS deps
 WORKDIR /app
 
-# Copia apenas os arquivos de lock para instalar
-COPY package.json pnpm-lock.yaml* ./
+# Copia lockfile e o schema do Prisma. O postinstall roda `prisma generate`.
+COPY package.json pnpm-lock.yaml* prisma.config.ts ./
+COPY prisma ./prisma
 
 # Instala as deps (frozen-lockfile garante versões exatas)
 RUN pnpm install --frozen-lockfile
