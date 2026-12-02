@@ -14,11 +14,13 @@ export const authOptions: AuthOptions = {
       credentials: {
         email: {},
         password: {},
+        userId: {},
       },
       async authorize(credentials) {
         return authenticateUser(
           credentials?.email ?? '',
-          credentials?.password ?? ''
+          credentials?.password ?? '',
+          credentials?.userId || undefined
         );
       },
     }),

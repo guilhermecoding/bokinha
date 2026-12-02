@@ -10,7 +10,7 @@ datasource db {
 model User {
   id              String           @id @default(cuid())
   name            String
-  email           String           @unique
+  email           String
   password        String
   role            Role             @default(STUDENT)
   schoolClass     String?          @map("school_class")
@@ -21,6 +21,7 @@ model User {
   solvedQuestions SolvedQuestion[]
   contest         Contest?         @relation(fields: [contestId], references: [id], onDelete: Cascade)
 
+  @@unique([email, contestId])
   @@map("users")
 }
 
