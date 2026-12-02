@@ -19,13 +19,9 @@ import type {
 
 const APP_NAME = 'question-service';
 
-export async function listQuestionsByContest(
+export async function listFreshQuestionsByContest(
   contestId: string
 ): Promise<QuestionDTO[]> {
-  'use cache';
-  cacheLife('minutes');
-  cacheTag(CACHE_TAGS.contestQuestions(contestId));
-
   return prisma.question.findMany({
     where: { contestId },
     orderBy: [{ order: 'asc' }, { id: 'asc' }],
@@ -37,6 +33,16 @@ export async function listQuestionsByContest(
       contestId: true,
     },
   });
+}
+
+export async function listQuestionsByContest(
+  contestId: string
+): Promise<QuestionDTO[]> {
+  'use cache';
+  cacheLife('minutes');
+  cacheTag(CACHE_TAGS.contestQuestions(contestId));
+
+  return listFreshQuestionsByContest(contestId);
 }
 
 export async function listSolvedQuestionIdsByUser(

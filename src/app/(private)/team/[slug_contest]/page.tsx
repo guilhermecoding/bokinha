@@ -7,8 +7,14 @@ import Section from '@/components/Section';
 import { requireStudentSession } from '@/lib/auth';
 import getContestStatus from '@/lib/get-content-status';
 import { getContestBySlug } from '@/services/contest/contest.service';
-import { listTeamQuestionsWithSolvedState } from '@/services/question/question.service';
-import { getContestScoreboard } from '@/services/scoreboard/scoreboard.service';
+import {
+  listQuestionsByContest,
+  listTeamQuestionsWithSolvedState,
+} from '@/services/question/question.service';
+import {
+  computeScoreboardVersion,
+  getContestScoreboard,
+} from '@/services/scoreboard/scoreboard.service';
 import ContainerQuestions from './_components/ContainerQuestions';
 import ContainerScoreboard from './_components/ContainerScoreboard';
 import GreetingUser from './_components/GreetingUser';
@@ -58,12 +64,18 @@ async function TeamScoreboardLoader({
   contestId: string;
   slug: string;
 }) {
-  const { scoreboard } = await getContestScoreboard(contestId);
+  const [questions, { scoreboard }] = await Promise.all([
+    listQuestionsByContest(contestId),
+    getContestScoreboard(contestId),
+  ]);
+  const initialVersion = computeScoreboardVersion(questions, scoreboard);
+
   return (
     <ContainerScoreboard
       contestId={contestId}
       slug={slug}
       initialScoreboard={scoreboard}
+      initialVersion={initialVersion}
     />
   );
 }

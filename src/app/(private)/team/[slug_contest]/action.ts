@@ -5,11 +5,11 @@ import { returnValidationErrors } from 'next-safe-action';
 import { CACHE_TAGS } from '@/lib/cache-tags';
 import { ForbiddenError, InvalidCredentialsError } from '@/lib/errors';
 import { studentActionClient } from '@/lib/safe-action';
+import { publishScoreboardEvent } from '@/lib/scoreboard-events';
 import {
   listTeamQuestionsWithSolvedState,
   solveQuestionWithAdminPassword,
 } from '@/services/question/question.service';
-import { getContestScoreboard } from '@/services/scoreboard/scoreboard.service';
 import { getUserContestMembership } from '@/services/user/user.service';
 import { refreshTeamContestSchema, solveQuestionSchema } from './schema';
 
@@ -28,6 +28,13 @@ export const solveQuestionAction = studentActionClient
         CACHE_TAGS.userSolvedQuestions(ctx.user.id, result.contestId)
       );
       updateTag(CACHE_TAGS.contestScoreboard(result.contestId));
+
+      if (!result.alreadySolved) {
+        await publishScoreboardEvent({
+          contestId: result.contestId,
+          reason: 'question_solved',
+        });
+      }
 
       return result;
     } catch (error) {
@@ -58,17 +65,4 @@ export const getTeamQuestionsAction = studentActionClient
     );
 
     return { questions };
-  });
-
-export const getTeamScoreboardAction = studentActionClient
-  .metadata({ actionName: 'getTeamScoreboard' })
-  .inputSchema(refreshTeamContestSchema)
-  .action(async ({ parsedInput, ctx }) => {
-    const membership = await getUserContestMembership(ctx.user.id);
-    if (!membership || membership.contestId !== parsedInput.contestId) {
-      throw new ForbiddenError('Usuário não participa desta competição');
-    }
-
-    const data = await getContestScoreboard(parsedInput.contestId);
-    return { scoreboard: data.scoreboard };
   });

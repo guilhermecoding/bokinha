@@ -1,3 +1,5 @@
+import type { QuestionDTO } from '@/services/question/question.type';
+
 export type ScoreboardUserDTO = {
   id: string;
   name: string;
@@ -27,4 +29,27 @@ export type ContestScoreboardDTO = {
     name: string;
   };
   scoreboard: ScoreboardEntryDTO[];
+};
+
+export type ScoreboardEventReason =
+  | 'question_solved'
+  | 'questions_changed'
+  | 'students_changed';
+
+export type ScoreboardEventPayload = {
+  eventId: string;
+  contestId: string;
+  reason: ScoreboardEventReason;
+  timestamp: string;
+};
+
+export type ScoreboardSnapshotDTO = {
+  contest: {
+    id: string;
+    name: string;
+  };
+  questions: QuestionDTO[];
+  scoreboard: ScoreboardEntryDTO[];
+  version: string;
+  updatedAt: string;
 };

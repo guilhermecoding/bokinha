@@ -2,11 +2,12 @@ import { notFound } from 'next/navigation';
 import Page from '@/components/Page';
 import Section from '@/components/Section';
 import { requireAdminSession, requireStudentSession } from '@/lib/auth';
-import { getAdminScoreboardDataAction } from '@/app/(private)/admin/contest/[slug_contest]/score/action';
-import { getTeamScoreboardDataAction } from '@/app/(private)/team/[slug_contest]/score/action';
 import { getContestBySlug } from '@/services/contest/contest.service';
 import { listQuestionsByContest } from '@/services/question/question.service';
-import { getContestScoreboard } from '@/services/scoreboard/scoreboard.service';
+import {
+  computeScoreboardVersion,
+  getContestScoreboard,
+} from '@/services/scoreboard/scoreboard.service';
 import Scoreboard from './_components/Scoreboard';
 
 export default async function ScoreboardPage({
@@ -35,10 +36,10 @@ export default async function ScoreboardPage({
     getContestScoreboard(contest.id),
   ]);
 
-  const refreshAction =
-    role === 'ADMIN'
-      ? getAdminScoreboardDataAction
-      : getTeamScoreboardDataAction;
+  const initialVersion = computeScoreboardVersion(
+    questions,
+    scoreboardData.scoreboard
+  );
 
   return (
     <Page>
@@ -51,7 +52,7 @@ export default async function ScoreboardPage({
           contestId={contest.id}
           initialQuestions={questions}
           initialScoreboard={scoreboardData.scoreboard}
-          refreshAction={refreshAction}
+          initialVersion={initialVersion}
         />
       </Section>
     </Page>

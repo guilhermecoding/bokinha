@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { IconExternalLink } from '@tabler/icons-react';
-import { useAction } from 'next-safe-action/hooks';
 import BoxContainer from '@/components/BoxContainer';
+import {
+  useScoreboardStream,
+  type ScoreboardConnectionStatus,
+} from '@/hooks/use-scoreboard-stream';
 import type { ScoreboardEntryDTO } from '@/services/scoreboard/scoreboard.type';
-import { getTeamScoreboardAction } from '../action';
 
 function medalColorForIndex(idx: number) {
   if (idx === 0) return '#D4AF37'; // ouro
@@ -15,40 +16,38 @@ function medalColorForIndex(idx: number) {
   return undefined;
 }
 
+function statusIndicator(status: ScoreboardConnectionStatus) {
+  switch (status) {
+    case 'live':
+      return { label: 'Ao vivo', dotClass: 'bg-green-500' };
+    case 'reconnecting':
+      return { label: 'Reconectando…', dotClass: 'bg-amber-500 animate-pulse' };
+    case 'paused':
+      return { label: 'Pausado', dotClass: 'bg-gray-400' };
+    default:
+      return { label: 'Conectando…', dotClass: 'bg-blue-500 animate-pulse' };
+  }
+}
+
 export default function ContainerScoreboard({
   contestId,
   slug,
   initialScoreboard,
+  initialVersion,
 }: {
   contestId: string;
   slug: string;
   initialScoreboard: ScoreboardEntryDTO[];
+  initialVersion: string;
 }) {
-  const [scoreboard, setScoreboard] =
-    useState<ScoreboardEntryDTO[]>(initialScoreboard);
+  const { scoreboard, connectionStatus } = useScoreboardStream({
+    contestId,
+    initialQuestions: [],
+    initialScoreboard,
+    initialVersion,
+  });
 
-  useEffect(() => {
-    setScoreboard(initialScoreboard);
-  }, [initialScoreboard]);
-
-  const { execute, isExecuting, hasErrored } = useAction(
-    getTeamScoreboardAction,
-    {
-      onSuccess: ({ data }) => {
-        if (data?.scoreboard) {
-          setScoreboard(data.scoreboard);
-        }
-      },
-    }
-  );
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      execute({ contestId });
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [contestId, execute]);
+  const indicator = statusIndicator(connectionStatus);
 
   return (
     <BoxContainer className='w-full rounded-3xl flex flex-col'>
@@ -62,20 +61,15 @@ export default function ContainerScoreboard({
           Placar
           <IconExternalLink className='ml-2 w-5 h-5' />
         </Link>
-        <span
-          className={`text-sm text-muted-foreground ${
-            isExecuting ? 'visible' : 'invisible'
-          }`}
-        >
-          Atualizando…
+        <span className='inline-flex items-center gap-1.5 text-xs text-muted-foreground'>
+          <span className={`inline-block h-2 w-2 rounded-full ${indicator.dotClass}`} />
+          {indicator.label}
         </span>
       </div>
 
       {/* área scrollable com altura máxima */}
       <div className='w-full overflow-auto p-4 max-h-[60vh]'>
-        {hasErrored && scoreboard.length === 0 ? (
-          <div className='text-destructive'>Erro ao carregar placar.</div>
-        ) : scoreboard.length === 0 ? (
+        {scoreboard.length === 0 ? (
           <div className='text-muted-foreground'>Nenhum participante</div>
         ) : (
           <div className='w-full text-left space-y-5'>

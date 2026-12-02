@@ -1,9 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { useAction } from 'next-safe-action/hooks';
-import type { SafeActionFn } from 'next-safe-action';
-import type z from 'zod';
+import { useMemo } from 'react';
 import {
   Table,
   TableBody,
@@ -14,78 +11,63 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import Balloon from '@/components/Balloon';
+import {
+  useScoreboardStream,
+  type ScoreboardConnectionStatus,
+} from '@/hooks/use-scoreboard-stream';
 import type { QuestionDTO } from '@/services/question/question.type';
 import type {
   ScoreboardEntryDTO,
   ScoreboardSolvedItemDTO,
 } from '@/services/scoreboard/scoreboard.type';
 
-type ScoreboardInputSchema = z.ZodObject<{
-  contestId: z.ZodString;
-}>;
-
-type ScoreboardPayload = {
-  questions: QuestionDTO[];
-  scoreboard: ScoreboardEntryDTO[];
-};
-
-export type RefreshScoreboardAction = SafeActionFn<
-  string,
-  ScoreboardInputSchema,
-  readonly [],
-  unknown,
-  ScoreboardPayload
->;
+function statusBadge(status: ScoreboardConnectionStatus) {
+  switch (status) {
+    case 'live':
+      return {
+        label: 'Ao vivo',
+        dotClass: 'bg-green-500',
+      };
+    case 'reconnecting':
+      return {
+        label: 'Reconectando…',
+        dotClass: 'bg-amber-500 animate-pulse',
+      };
+    case 'paused':
+      return {
+        label: 'Pausado',
+        dotClass: 'bg-gray-400',
+      };
+    default:
+      return {
+        label: 'Conectando…',
+        dotClass: 'bg-blue-500 animate-pulse',
+      };
+  }
+}
 
 export default function Scoreboard({
   contestId,
   initialQuestions,
   initialScoreboard,
-  refreshAction,
+  initialVersion,
 }: {
   contestId: string;
   initialQuestions: QuestionDTO[];
   initialScoreboard: ScoreboardEntryDTO[];
-  refreshAction: RefreshScoreboardAction;
+  initialVersion: string;
 }) {
-  const [questionsState, setQuestionsState] =
-    useState<QuestionDTO[]>(initialQuestions);
-  const [scoreboard, setScoreboard] =
-    useState<ScoreboardEntryDTO[]>(initialScoreboard);
-  const [lastUpdate, setLastUpdate] = useState<string | null>(null);
-
-  useEffect(() => {
-    setQuestionsState(initialQuestions);
-  }, [initialQuestions]);
-
-  useEffect(() => {
-    setScoreboard(initialScoreboard);
-  }, [initialScoreboard]);
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setLastUpdate(new Date().toLocaleTimeString('pt-BR'));
-    }, 0);
-    return () => clearTimeout(t);
-  }, []);
-
-  const { execute, isExecuting } = useAction(refreshAction, {
-    onSuccess: ({ data }) => {
-      if (data) {
-        setQuestionsState(data.questions);
-        setScoreboard(data.scoreboard);
-      }
-      setLastUpdate(new Date().toLocaleTimeString('pt-BR'));
-    },
+  const {
+    questions: questionsState,
+    scoreboard,
+    connectionStatus,
+    lastUpdate,
+  } = useScoreboardStream({
+    contestId,
+    initialQuestions,
+    initialScoreboard,
+    initialVersion,
   });
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      execute({ contestId });
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [contestId, execute]);
 
   const questions = useMemo(() => {
     return questionsState
@@ -93,11 +75,18 @@ export default function Scoreboard({
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }, [questionsState]);
 
+  const badge = statusBadge(connectionStatus);
+
   return (
     <Table className='bg-white border border-gray-400 text-lg'>
       <TableCaption>
-        Última atualização: {lastUpdate ?? '—'}{' '}
-        {isExecuting ? '(atualizando...)' : ''}
+        <span className='inline-flex items-center gap-3'>
+          <span className='inline-flex items-center gap-1.5 font-medium'>
+            <span className={`inline-block h-2 w-2 rounded-full ${badge.dotClass}`} />
+            {badge.label}
+          </span>
+          <span>• Última atualização: {lastUpdate ?? '—'}</span>
+        </span>
       </TableCaption>
 
       <TableHeader>

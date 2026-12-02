@@ -5,6 +5,7 @@ import { returnValidationErrors } from 'next-safe-action';
 import { CACHE_TAGS } from '@/lib/cache-tags';
 import { ConflictError } from '@/lib/errors';
 import { adminActionClient } from '@/lib/safe-action';
+import { publishScoreboardEvent } from '@/lib/scoreboard-events';
 import { updateContest } from '@/services/contest/contest.service';
 import {
   createQuestion,
@@ -46,6 +47,10 @@ export const createQuestionAction = adminActionClient
 
     updateTag(CACHE_TAGS.contestQuestions(parsedInput.contestId));
     updateTag(CACHE_TAGS.contestScoreboard(parsedInput.contestId));
+    await publishScoreboardEvent({
+      contestId: parsedInput.contestId,
+      reason: 'questions_changed',
+    });
 
     return { question };
   });
@@ -58,6 +63,10 @@ export const deleteQuestionAction = adminActionClient
 
     updateTag(CACHE_TAGS.contestQuestions(deleted.contestId));
     updateTag(CACHE_TAGS.contestScoreboard(deleted.contestId));
+    await publishScoreboardEvent({
+      contestId: deleted.contestId,
+      reason: 'questions_changed',
+    });
 
     return { id: deleted.id };
   });
@@ -71,6 +80,10 @@ export const createStudentAction = adminActionClient
 
       updateTag(CACHE_TAGS.contestStudents(parsedInput.contestId));
       updateTag(CACHE_TAGS.contestScoreboard(parsedInput.contestId));
+      await publishScoreboardEvent({
+        contestId: parsedInput.contestId,
+        reason: 'students_changed',
+      });
 
       return { student };
     } catch (error) {
@@ -92,6 +105,10 @@ export const deleteStudentAction = adminActionClient
 
     updateTag(CACHE_TAGS.contestStudents(targetContestId));
     updateTag(CACHE_TAGS.contestScoreboard(targetContestId));
+    await publishScoreboardEvent({
+      contestId: targetContestId,
+      reason: 'students_changed',
+    });
 
     return { id: deleted.id };
   });
