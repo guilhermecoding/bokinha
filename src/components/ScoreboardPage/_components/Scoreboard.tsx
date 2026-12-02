@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Table,
   TableBody,
@@ -11,15 +12,26 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import Balloon from '@/components/Balloon';
+import { useRankChanges } from '@/hooks/use-rank-changes';
 import {
   useScoreboardStream,
   type ScoreboardConnectionStatus,
 } from '@/hooks/use-scoreboard-stream';
+import { cn } from '@/lib/utils';
 import type { QuestionDTO } from '@/services/question/question.type';
 import type {
   ScoreboardEntryDTO,
   ScoreboardSolvedItemDTO,
 } from '@/services/scoreboard/scoreboard.type';
+
+const ROW_LAYOUT_TRANSITION = {
+  layout: {
+    type: 'spring' as const,
+    stiffness: 320,
+    damping: 32,
+    mass: 0.9,
+  },
+};
 
 function statusBadge(status: ScoreboardConnectionStatus) {
   switch (status) {
@@ -69,6 +81,13 @@ export default function Scoreboard({
     initialVersion,
   });
 
+  const orderedUserIds = useMemo(
+    () => scoreboard.map((entry) => entry.user.id),
+    [scoreboard]
+  );
+
+  const rankChanges = useRankChanges(orderedUserIds);
+
   const questions = useMemo(() => {
     return questionsState
       .slice()
@@ -78,80 +97,137 @@ export default function Scoreboard({
   const badge = statusBadge(connectionStatus);
 
   return (
-    <Table className='bg-white border border-gray-400 text-lg'>
-      <TableCaption>
-        <span className='inline-flex items-center gap-3'>
-          <span className='inline-flex items-center gap-1.5 font-medium'>
-            <span className={`inline-block h-2 w-2 rounded-full ${badge.dotClass}`} />
-            {badge.label}
+    <MotionConfig reducedMotion='user'>
+      <Table className='bg-white border border-gray-400 text-lg border-separate border-spacing-0'>
+        <TableCaption>
+          <span className='inline-flex items-center gap-3'>
+            <span className='inline-flex items-center gap-1.5 font-medium'>
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${badge.dotClass}`}
+              />
+              {badge.label}
+            </span>
+            <span>• Última atualização: {lastUpdate ?? '—'}</span>
           </span>
-          <span>• Última atualização: {lastUpdate ?? '—'}</span>
-        </span>
-      </TableCaption>
+        </TableCaption>
 
-      <TableHeader>
-        <TableRow className='bg-purple-900 hover:bg-purple-900! cursor-default'>
-          <TableHead className='w-[52px] text-center text-white font-bold'>
-            #
-          </TableHead>
-          <TableHead className='min-w-40 text-left text-white font-bold'>
-            Nome
-          </TableHead>
-
-          {questions.map((q) => (
-            <TableHead
-              key={q.id}
-              className='min-w-[72px] text-center text-white font-bold'
-            >
-              {q.order ?? '—'}
+        <TableHeader>
+          <TableRow className='bg-purple-900 hover:bg-purple-900! cursor-default'>
+            <TableHead className='min-w-[88px] text-center text-white font-bold'>
+              #
             </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
+            <TableHead className='min-w-40 text-left text-white font-bold'>
+              Nome
+            </TableHead>
 
-      <TableBody>
-        {scoreboard.length === 0 ? (
-          <TableRow>
-            <TableCell className='font-medium'>—</TableCell>
-            <TableCell>Nenhum participante</TableCell>
             {questions.map((q) => (
-              <TableCell key={q.id} className='text-center'>
-                —
-              </TableCell>
+              <TableHead
+                key={q.id}
+                className='min-w-[72px] text-center text-white font-bold'
+              >
+                {q.order ?? '—'}
+              </TableHead>
             ))}
           </TableRow>
-        ) : (
-          scoreboard.map((entry, idx) => {
-            const solvedMap = new Map<string, ScoreboardSolvedItemDTO>(
-              (entry.solvedQuestions ?? []).map((s) => [s.questionId, s])
-            );
+        </TableHeader>
 
-            return (
-              <TableRow key={entry.user.id}>
-                <TableCell className='font-medium text-center'>
-                  {idx + 1}
+        <TableBody className='[&_td]:border-b [&_tr:last-child_td]:border-b-0'>
+          {scoreboard.length === 0 ? (
+            <TableRow>
+              <TableCell className='font-medium'>—</TableCell>
+              <TableCell>Nenhum participante</TableCell>
+              {questions.map((q) => (
+                <TableCell key={q.id} className='text-center'>
+                  —
                 </TableCell>
-                <TableCell>{entry.user.name}</TableCell>
+              ))}
+            </TableRow>
+          ) : (
+            scoreboard.map((entry, idx) => {
+              const solvedMap = new Map<string, ScoreboardSolvedItemDTO>(
+                (entry.solvedQuestions ?? []).map((s) => [s.questionId, s])
+              );
+              const change = rankChanges[entry.user.id];
+              const isMovingUp = change?.direction === 'up';
+              const isMovingDown = change?.direction === 'down';
 
-                {questions.map((q) => {
-                  const solved = solvedMap.get(q.id);
-                  return (
-                    <TableCell key={q.id} className='text-center'>
-                      {solved ? (
-                        <div className='w-full flex justify-center'>
-                          <Balloon color={solved.balloonColor ?? undefined} />
-                        </div>
-                      ) : (
-                        '-'
-                      )}
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            );
-          })
-        )}
-      </TableBody>
-    </Table>
+              return (
+                <motion.tr
+                  key={entry.user.id}
+                  layout='position'
+                  transition={ROW_LAYOUT_TRANSITION}
+                  data-slot='table-row'
+                  className={cn(
+                    'relative transition-colors duration-700 hover:bg-muted/50',
+                    isMovingUp
+                      ? 'z-20 bg-emerald-50 shadow-sm'
+                      : isMovingDown
+                        ? 'z-0 bg-amber-50/40'
+                        : 'z-10 bg-white'
+                  )}
+                >
+                  <TableCell className='font-medium text-center'>
+                    <div className='inline-flex items-center justify-center gap-1.5'>
+                      <span>{idx + 1}</span>
+                      <AnimatePresence mode='popLayout'>
+                        {change && (
+                          <motion.span
+                            key={`${change.direction}-${change.delta}`}
+                            initial={{ opacity: 0, scale: 0.75, y: 4 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.75, y: -4 }}
+                            transition={{ duration: 0.2 }}
+                            className={cn(
+                              'inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-semibold leading-none',
+                              isMovingUp
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-rose-100 text-rose-600'
+                            )}
+                          >
+                            {isMovingUp
+                              ? `▲ +${change.delta}`
+                              : `▼ ${Math.abs(change.delta)}`}
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </TableCell>
+                  <TableCell>{entry.user.name}</TableCell>
+
+                  {questions.map((q) => {
+                    const solved = solvedMap.get(q.id);
+                    return (
+                      <TableCell key={q.id} className='text-center'>
+                        <AnimatePresence initial={false}>
+                          {solved ? (
+                            <motion.div
+                              key={solved.id}
+                              initial={{ scale: 0.3, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{
+                                type: 'spring',
+                                stiffness: 420,
+                                damping: 24,
+                              }}
+                              className='w-full flex justify-center'
+                            >
+                              <Balloon
+                                color={solved.balloonColor ?? undefined}
+                              />
+                            </motion.div>
+                          ) : (
+                            <span>-</span>
+                          )}
+                        </AnimatePresence>
+                      </TableCell>
+                    );
+                  })}
+                </motion.tr>
+              );
+            })
+          )}
+        </TableBody>
+      </Table>
+    </MotionConfig>
   );
 }
