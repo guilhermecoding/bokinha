@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Table,
   TableBody,
@@ -10,139 +12,267 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
 import Balloon from '@/components/Balloon';
+import Section from '@/components/Section';
+import { useRankChanges } from '@/hooks/use-rank-changes';
+import {
+  useScoreboardStream,
+  type ScoreboardConnectionStatus,
+} from '@/hooks/use-scoreboard-stream';
+import { cn } from '@/lib/utils';
+import type { ContestScheduleSnapshotDTO } from '@/services/contest/contest.type';
+import type { QuestionDTO } from '@/services/question/question.type';
+import type {
+  ScoreboardEntryDTO,
+  ScoreboardSolvedItemDTO,
+} from '@/services/scoreboard/scoreboard.type';
 
-type Question = {
-  id: string;
-  title: string;
-  order: number;
+const ROW_LAYOUT_TRANSITION = {
+  layout: {
+    type: 'spring' as const,
+    stiffness: 320,
+    damping: 32,
+    mass: 0.9,
+  },
 };
 
-type User = {
-  id: string;
-  name: string;
-  email?: string;
-};
+function statusBadge(status: ScoreboardConnectionStatus) {
+  switch (status) {
+    case 'live':
+      return {
+        label: 'Ao vivo',
+        dotClass: 'bg-green-500',
+      };
+    case 'reconnecting':
+      return {
+        label: 'Reconectando…',
+        dotClass: 'bg-amber-500 animate-pulse',
+      };
+    case 'paused':
+      return {
+        label: 'Pausado',
+        dotClass: 'bg-gray-400',
+      };
+    default:
+      return {
+        label: 'Conectando…',
+        dotClass: 'bg-blue-500 animate-pulse',
+      };
+  }
+}
 
-type SolvedItem = {
-  id: string;
-  questionId: string;
-  solvedAt: string;
-  balloonColor?: string | null;
-};
+export default function Scoreboard({
+  contestId,
+  initialContestName,
+  initialContestSlug,
+  initialScheduleVersion,
+  role,
+  initialQuestions,
+  initialScoreboard,
+  initialVersion,
+}: {
+  contestId: string;
+  initialContestName: string;
+  initialContestSlug: string;
+  initialScheduleVersion: string;
+  role: 'ADMIN' | 'STUDENT';
+  initialQuestions: QuestionDTO[];
+  initialScoreboard: ScoreboardEntryDTO[];
+  initialVersion: string;
+}) {
+  const router = useRouter();
+  const currentSlugRef = useRef(initialContestSlug);
 
-type ScoreEntry = {
-  user: User;
-  solvedCount: number;
-  lastSolvedAt: string | null;
-  solvedQuestions: SolvedItem[];
-};
+  useEffect(() => {
+    currentSlugRef.current = initialContestSlug;
+  }, [initialContestSlug]);
 
-export default function Scoreboard({ contestId }: { contestId?: string | null }) {
-
-  // perguntas (para montar colunas)
-  const questionsQuery = useQuery<Question[]>({
-    queryKey: ['questions', contestId],
-    queryFn: async () => {
-      if (!contestId) return [];
-      const res = await axios.get(`/api/questions/${contestId}`);
-      return res.data.questions as Question[];
+  const handleScheduleChange = useCallback(
+    (next: ContestScheduleSnapshotDTO) => {
+      if (next.slug && next.slug !== currentSlugRef.current) {
+        currentSlugRef.current = next.slug;
+        const target =
+          role === 'ADMIN'
+            ? `/admin/contest/${next.slug}/score`
+            : `/team/${next.slug}/score`;
+        router.replace(target);
+      }
     },
-    enabled: !!contestId,
-    staleTime: 1000 * 60,
+    [role, router]
+  );
+
+  const {
+    questions: questionsState,
+    scoreboard,
+    schedule,
+    connectionStatus,
+    lastUpdate,
+  } = useScoreboardStream({
+    contestId,
+    initialQuestions,
+    initialScoreboard,
+    initialVersion,
+    initialScheduleVersion,
+    onScheduleChange: handleScheduleChange,
   });
 
-  // placar — refetch a cada 10s
-  const scoreboardQuery = useQuery<{
-    status: string;
-    contest: { id: string; name: string };
-    scoreboard: ScoreEntry[];
-  } | null>({
-    queryKey: ['scoreboard', contestId],
-    queryFn: async () => {
-      if (!contestId) return null;
-      const res = await axios.get(`/api/contests/${contestId}/scoreboard`);
-      return res.data;
-    },
-    enabled: !!contestId,
-    refetchInterval: 10000, // 10 segundos
-    staleTime: 5000,
-  });
+  const contestName = schedule?.name ?? initialContestName;
 
-  // derive lastUpdate from scoreboardQuery to avoid setState in an effect
-  // use dataUpdatedAt: atualiza a cada refetch mesmo que o payload não mude
-  const lastUpdate = useMemo(() => {
-    const ts = scoreboardQuery.dataUpdatedAt;
-    return ts ? new Date(ts).toLocaleTimeString() : null;
-  }, [scoreboardQuery.dataUpdatedAt]);
+  const orderedUserIds = useMemo(
+    () => scoreboard.map((entry) => entry.user.id),
+    [scoreboard]
+  );
+
+  const rankChanges = useRankChanges(orderedUserIds);
 
   const questions = useMemo(() => {
-    const qs = questionsQuery.data ?? [];
-    return qs.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  }, [questionsQuery.data]);
+    return questionsState
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [questionsState]);
 
-  const scoreboard = scoreboardQuery.data?.scoreboard ?? [];
+  const badge = statusBadge(connectionStatus);
 
   return (
-    <Table className="bg-white border border-gray-400 text-lg">
-      <TableCaption>
-        Última atualização: {lastUpdate ?? '—'} {scoreboardQuery.isFetching ? '(atualizando...)' : ''}
-      </TableCaption>
+    <>
+      <Section className='flex justify-center'>
+        <h1 className='font-bold text-4xl text-gray-800'>{contestName}</h1>
+      </Section>
 
-      <TableHeader>
-        {/* remove efeito de hover trocando bg no header */}
-        <TableRow className="bg-purple-900 hover:bg-purple-900! cursor-default">
-          <TableHead className="w-[52px] text-center text-white font-bold">#</TableHead>
-          <TableHead className="min-w-40 text-left text-white font-bold">Nome</TableHead>
+      <Section className='mt-4'>
+        <MotionConfig reducedMotion='user'>
+          <Table className='bg-white border border-gray-400 text-lg border-separate border-spacing-0'>
+        <TableCaption>
+          <span className='inline-flex items-center gap-3'>
+            <span className='inline-flex items-center gap-1.5 font-medium'>
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${badge.dotClass}`}
+              />
+              {badge.label}
+            </span>
+            <span>• Última atualização: {lastUpdate ?? '—'}</span>
+          </span>
+        </TableCaption>
 
-          {questions.map((q) => (
-            <TableHead key={q.id} className="min-w-[72px] text-center text-white font-bold">
-              {q.order ?? '—'}
+        <TableHeader>
+          <TableRow className='bg-purple-900 hover:bg-purple-900! cursor-default'>
+            <TableHead className='min-w-[88px] text-center text-white font-bold'>
+              #
             </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
+            <TableHead className='min-w-40 text-left text-white font-bold'>
+              Nome
+            </TableHead>
 
-      <TableBody>
-        {scoreboard.length === 0 ? (
-          <TableRow>
-            <TableCell className="font-medium">—</TableCell>
-            <TableCell>Nenhum participante</TableCell>
             {questions.map((q) => (
-              <TableCell key={q.id} className="text-center">—</TableCell>
+              <TableHead
+                key={q.id}
+                className='min-w-[72px] text-center text-white font-bold'
+              >
+                {q.order ?? '—'}
+              </TableHead>
             ))}
           </TableRow>
-        ) : (
-          scoreboard.map((entry, idx) => {
-            // mapa questionId -> SolvedItem para lookup rápido (e pegar a cor)
-            const solvedMap = new Map<string, SolvedItem>(
-              (entry.solvedQuestions ?? []).map((s) => [s.questionId, s])
-            );
+        </TableHeader>
 
-            return (
-              <TableRow key={entry.user.id}>
-                <TableCell className="font-medium text-center">{idx + 1}</TableCell>
-                <TableCell>{entry.user.name}</TableCell>
+        <TableBody className='[&_td]:border-b [&_tr:last-child_td]:border-b-0'>
+          {scoreboard.length === 0 ? (
+            <TableRow>
+              <TableCell className='font-medium'>—</TableCell>
+              <TableCell>Nenhum participante</TableCell>
+              {questions.map((q) => (
+                <TableCell key={q.id} className='text-center'>
+                  —
+                </TableCell>
+              ))}
+            </TableRow>
+          ) : (
+            scoreboard.map((entry, idx) => {
+              const solvedMap = new Map<string, ScoreboardSolvedItemDTO>(
+                (entry.solvedQuestions ?? []).map((s) => [s.questionId, s])
+              );
+              const change = rankChanges[entry.user.id];
+              const isMovingUp = change?.direction === 'up';
+              const isMovingDown = change?.direction === 'down';
 
-                {questions.map((q) => {
-                  const solved = solvedMap.get(q.id);
-                  return (
-                    <TableCell key={q.id} className="text-center">
-                      {solved ? (
-                        <div className='w-full flex justify-center'>
-                          <Balloon color={solved.balloonColor ?? undefined} />
-                        </div>
-                      ) : '-'}
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            );
-          })
-        )}
-      </TableBody>
-    </Table>
+              return (
+                <motion.tr
+                  key={entry.user.id}
+                  layout='position'
+                  transition={ROW_LAYOUT_TRANSITION}
+                  data-slot='table-row'
+                  className={cn(
+                    'relative transition-colors duration-700 hover:bg-muted/50',
+                    isMovingUp
+                      ? 'z-20 bg-emerald-50 shadow-sm'
+                      : isMovingDown
+                        ? 'z-0 bg-amber-50/40'
+                        : 'z-10 bg-white'
+                  )}
+                >
+                  <TableCell className='font-medium text-center'>
+                    <div className='inline-flex items-center justify-center gap-1.5'>
+                      <span>{idx + 1}</span>
+                      <AnimatePresence mode='popLayout'>
+                        {change && (
+                          <motion.span
+                            key={`${change.direction}-${change.delta}`}
+                            initial={{ opacity: 0, scale: 0.75, y: 4 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.75, y: -4 }}
+                            transition={{ duration: 0.2 }}
+                            className={cn(
+                              'inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-semibold leading-none',
+                              isMovingUp
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-rose-100 text-rose-600'
+                            )}
+                          >
+                            {isMovingUp
+                              ? `▲ +${change.delta}`
+                              : `▼ ${Math.abs(change.delta)}`}
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </TableCell>
+                  <TableCell>{entry.user.name}</TableCell>
+
+                  {questions.map((q) => {
+                    const solved = solvedMap.get(q.id);
+                    return (
+                      <TableCell key={q.id} className='text-center'>
+                        <AnimatePresence initial={false}>
+                          {solved ? (
+                            <motion.div
+                              key={solved.id}
+                              initial={{ scale: 0.3, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{
+                                type: 'spring',
+                                stiffness: 420,
+                                damping: 24,
+                              }}
+                              className='w-full flex justify-center'
+                            >
+                              <Balloon
+                                color={solved.balloonColor ?? undefined}
+                              />
+                            </motion.div>
+                          ) : (
+                            <span>-</span>
+                          )}
+                        </AnimatePresence>
+                      </TableCell>
+                    );
+                  })}
+                </motion.tr>
+              );
+            })
+          )}
+        </TableBody>
+      </Table>
+        </MotionConfig>
+      </Section>
+    </>
   );
 }

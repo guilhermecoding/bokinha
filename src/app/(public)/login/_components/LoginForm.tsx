@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import z from 'zod';
 import {
   Form,
   FormField,
@@ -19,12 +18,7 @@ import { Spinner } from '@/components/ui/spinner';
 
 import { IconLogin2 } from '@tabler/icons-react';
 import { Role } from '../../../../../generated/prisma/enums';
-
-const loginSchema = z.object({
-  email: z.string().email('Email inválido'),
-  password: z.string().min(6, 'Senha deve ter ao menos 6 caracteres'),
-});
-type LoginInput = z.infer<typeof loginSchema>;
+import { loginSchema, type LoginInput } from '../schema';
 
 export default function LoginForm() {
     const router = useRouter();
