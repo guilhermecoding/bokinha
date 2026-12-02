@@ -156,6 +156,7 @@ function DialogAddStudent({
                     <input
                       {...field}
                       type='password'
+                      autoComplete='new-password'
                       required
                       className='w-full rounded-md border px-3 py-2'
                     />

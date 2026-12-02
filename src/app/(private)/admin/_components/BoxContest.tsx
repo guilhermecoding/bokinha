@@ -140,6 +140,7 @@ function CardCreateContest({
                     <input
                       {...field}
                       type='password'
+                      autoComplete='new-password'
                       className='w-full rounded-md border px-3 py-2'
                     />
                   </FormControl>

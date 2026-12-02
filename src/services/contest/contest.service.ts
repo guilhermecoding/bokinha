@@ -230,10 +230,12 @@ export async function updateContest(
       ? existing.slug
       : await generateUniqueContestSlug(name, existing.id);
 
-  const trimmedPassword = input.adminPassword?.trim();
+  const hasNewPassword = Boolean(
+    input.adminPassword && input.adminPassword.length > 0
+  );
   const adminPasswordHashed =
-    trimmedPassword && trimmedPassword.length > 0
-      ? await bcrypt.hash(trimmedPassword, 10)
+    hasNewPassword && input.adminPassword
+      ? await bcrypt.hash(input.adminPassword, 10)
       : undefined;
 
   const updated = await prisma.contest.update({

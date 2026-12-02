@@ -189,7 +189,11 @@ export default function BoxContestInfo({
           </DialogHeader>
 
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-4'>
+            <form
+              onSubmit={form.handleSubmit(onSubmit)}
+              autoComplete='off'
+              className='space-y-4'
+            >
               <FormField
                 control={form.control}
                 name='name'
@@ -217,6 +221,7 @@ export default function BoxContestInfo({
                       <input
                         {...field}
                         type='password'
+                        autoComplete='new-password'
                         placeholder='Deixe em branco para manter a atual'
                         className='w-full rounded-md border px-3 py-2'
                       />
