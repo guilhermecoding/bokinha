@@ -1,16 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import BoxContainer from '@/components/BoxContainer';
 import { Button } from '@/components/ui/button';
-import { IconCirclePlus, IconVersionsFilled, IconPlus, IconTrashFilled } from '@tabler/icons-react';
+import {
+  IconCirclePlus,
+  IconPlus,
+  IconTrashFilled,
+  IconVersionsFilled,
+} from '@tabler/icons-react';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
-  DialogDescription,
 } from '@/components/ui/dialog';
 import {
   Form,
@@ -22,23 +27,16 @@ import {
 } from '@/components/ui/form';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
-import z from 'zod';
-import questionCreateSchema from '@/schemas/quetion-create.schema';
+import { useAction } from 'next-safe-action/hooks';
 import Balloon from '@/components/Balloon';
+import { applySafeActionValidationErrors } from '@/lib/form-errors';
+import type { QuestionDTO } from '@/services/question/question.type';
+import { createQuestionAction, deleteQuestionAction } from '../action';
+import {
+  createQuestionFormSchema,
+  type CreateQuestionFormInput,
+} from '../schema';
 
-type QuestionCreateInput = z.infer<typeof questionCreateSchema>;
-
-type Question = {
-  id: string;
-  title: string;
-  order: number;
-  balloonColor?: string | null;
-  contestId?: string | null;
-}
-
-// Pop-up para adicionar uma nov questão
 function DialogAddQuestion({
   open,
   setOpen,
@@ -46,40 +44,57 @@ function DialogAddQuestion({
 }: {
   open: boolean;
   setOpen: (v: boolean) => void;
-  contestId?: string | null;
+  contestId: string;
 }) {
-  const queryClient = useQueryClient();
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const form = useForm<QuestionCreateInput>({
-    resolver: zodResolver(questionCreateSchema),
+  const form = useForm<CreateQuestionFormInput>({
+    resolver: zodResolver(createQuestionFormSchema),
     mode: 'onChange',
     defaultValues: {
       title: '',
       order: undefined,
       balloonColor: '#ffffff',
-      contestId: contestId ?? undefined,
     },
   });
+
+  const { execute, isPending, reset: resetAction } = useAction(
+    createQuestionAction,
+    {
+      onSuccess: () => {
+        form.reset();
+        setFormError(null);
+        setOpen(false);
+      },
+      onError: ({ error }) => {
+        const rootError = applySafeActionValidationErrors(
+          form,
+          error.validationErrors as Record<string, unknown> | undefined
+        );
+        setFormError(rootError ?? error.serverError ?? 'Erro ao criar questão');
+      },
+    }
+  );
 
   useEffect(() => {
-    if (!open) form.reset();
-    // quando contestId muda, atualizar valor inicial
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, contestId]);
-
-  const createMutation = useMutation({
-    mutationFn: async (payload: QuestionCreateInput) => {
-      const { data } = await axios.post('/api/questions', payload);
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['questions', contestId] });
+    if (!open) {
       form.reset();
-      setOpen(false);
-    },
-  });
+      resetAction();
+      const t = setTimeout(() => setFormError(null), 0);
+      return () => clearTimeout(t);
+    }
+  }, [open, form, resetAction]);
 
-  const isSubmitting = createMutation.isPending;
+  function onSubmit(values: CreateQuestionFormInput) {
+    setFormError(null);
+    execute({
+      title: values.title,
+      order: values.order === undefined ? undefined : Number(values.order),
+      balloonColor: values.balloonColor,
+      contestId,
+    });
+  }
+
   const isValid = form.formState.isValid;
 
   return (
@@ -87,45 +102,43 @@ function DialogAddQuestion({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Adicionar Questão</DialogTitle>
-          <DialogDescription className="sr-only">
+          <DialogDescription className='sr-only'>
             Formulário para criação de nova questão
           </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
-          <form
-            onSubmit={form.handleSubmit((d) =>
-              createMutation.mutate({
-                ...d,
-                order: d.order === undefined ? undefined : Number(d.order),
-                contestId: contestId ?? d.contestId ?? undefined,
-              })
-            )}
-            className="space-y-4"
-          >
+          <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-4'>
             <FormField
               control={form.control}
-              name="title"
+              name='title'
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Título</FormLabel>
                   <FormControl>
-                    <input {...field} required className="w-full rounded-md border px-3 py-2" />
+                    <input
+                      {...field}
+                      required
+                      className='w-full rounded-md border px-3 py-2'
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className='grid grid-cols-2 gap-4'>
               <FormField
                 control={form.control}
-                name="balloonColor"
+                name='balloonColor'
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Cor do Balão (hex)</FormLabel>
                     <FormControl>
-                      <input {...field} className="w-full rounded-md border px-3 py-2" />
+                      <input
+                        {...field}
+                        className='w-full rounded-md border px-3 py-2'
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -133,12 +146,27 @@ function DialogAddQuestion({
               />
             </div>
 
-            <DialogFooter className="flex gap-2">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={isSubmitting}>
+            {formError && (
+              <p className='text-sm text-destructive'>{formError}</p>
+            )}
+
+            <DialogFooter className='flex gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => setOpen(false)}
+                disabled={isPending}
+              >
                 Cancelar
               </Button>
-              <Button type="submit" disabled={!isValid || isSubmitting}>
-                {isSubmitting ? 'Criando...' : (<><IconPlus className="mr-2" /> Criar</>)}
+              <Button type='submit' disabled={!isValid || isPending}>
+                {isPending ? (
+                  'Criando...'
+                ) : (
+                  <>
+                    <IconPlus className='mr-2' /> Criar
+                  </>
+                )}
               </Button>
             </DialogFooter>
           </form>
@@ -148,36 +176,29 @@ function DialogAddQuestion({
   );
 }
 
-// Card das questões
-function CardQuestion({
-  question
-}: {
-  question: Question
-}) {
-    return ( 
-      <div className='w-full flex flex-row gap-4 px-2'>
-        {/* Indice/ordem da questão */}
-        <div className='flex items-center'>
-          <span className='text-2xl font-bold text-muted-foreground'>
-            {question.order ?? '—'}
-          </span>
-        </div>
+function CardQuestion({ question }: { question: QuestionDTO }) {
+  return (
+    <div className='w-full flex flex-row gap-4 px-2'>
+      <div className='flex items-center'>
+        <span className='text-2xl font-bold text-muted-foreground'>
+          {question.order ?? '—'}
+        </span>
+      </div>
 
-        {/* Balão correspondente */}
-        <div className='flex items-center'>
-          <Balloon color={question.balloonColor} />
-        </div>
+      <div className='flex items-center'>
+        <Balloon color={question.balloonColor} />
+      </div>
 
-        {/* Informações da questão */}
-        <div>
-          <div className="font-medium">{question.title}</div>
-          <div className="text-sm text-muted-foreground">Cor: {question.balloonColor?.toLocaleUpperCase() ?? '—'}</div>
+      <div>
+        <div className='font-medium'>{question.title}</div>
+        <div className='text-sm text-muted-foreground'>
+          Cor: {question.balloonColor?.toLocaleUpperCase() ?? '—'}
         </div>
       </div>
-    );
+    </div>
+  );
 }
 
-// Dialog de confirmação de deleção de questão
 function CardDeleteQuestion({
   open,
   setOpen,
@@ -187,28 +208,28 @@ function CardDeleteQuestion({
 }: {
   open: boolean;
   setOpen: (v: boolean) => void;
-  questionId?: string | null;
+  questionId: string | null;
   questionTitle?: string;
-  contestId?: string | null;
+  contestId: string;
 }) {
-  const queryClient = useQueryClient();
+  const { execute, isPending, result, reset } = useAction(
+    deleteQuestionAction,
+    {
+      onSuccess: () => {
+        setOpen(false);
+      },
+    }
+  );
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const { data } = await axios.delete(`/api/questions/${id}`);
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['questions', contestId] });
-      setOpen(false);
-    },
-  });
+  useEffect(() => {
+    if (!open) {
+      reset();
+    }
+  }, [open, reset]);
 
-  const isDeleting = deleteMutation.isPending;
-
-  async function handleDelete() {
+  function handleDelete() {
     if (!questionId) return;
-    deleteMutation.mutate(questionId);
+    execute({ questionId, contestId });
   }
 
   return (
@@ -216,19 +237,35 @@ function CardDeleteQuestion({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Excluir Questão</DialogTitle>
-          <DialogDescription className="sr-only">Confirma exclusão da questão</DialogDescription>
+          <DialogDescription className='sr-only'>
+            Confirma exclusão da questão
+          </DialogDescription>
         </DialogHeader>
 
-        <div className="py-4">
-          <p>Tem certeza que deseja excluir a questão <strong>{questionTitle}</strong>?</p>
+        <div className='py-4 space-y-2'>
+          <p>
+            Tem certeza que deseja excluir a questão{' '}
+            <strong>{questionTitle}</strong>?
+          </p>
+          {result.serverError && (
+            <p className='text-sm text-destructive'>{result.serverError}</p>
+          )}
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={isDeleting}>
+          <Button
+            variant='outline'
+            onClick={() => setOpen(false)}
+            disabled={isPending}
+          >
             Cancelar
           </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={isDeleting || !questionId}>
-            {isDeleting ? 'Excluindo...' : 'Excluir'}
+          <Button
+            variant='destructive'
+            onClick={handleDelete}
+            disabled={isPending || !questionId}
+          >
+            {isPending ? 'Excluindo...' : 'Excluir'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -236,77 +273,70 @@ function CardDeleteQuestion({
   );
 }
 
-export default function BoxQuestions({ 
-    contestId 
-}: { 
-    contestId?: string | null 
+export default function BoxQuestions({
+  contestId,
+  questions,
+}: {
+  contestId: string;
+  questions: QuestionDTO[];
 }) {
   const [openAddQ, setOpenAddQ] = useState<boolean>(false);
-
-  // estados para o modal de delete de questão
   const [openDeleteQ, setOpenDeleteQ] = useState<boolean>(false);
   const [deleteQuestionId, setDeleteQuestionId] = useState<string | null>(null);
   const [deleteQuestionTitle, setDeleteQuestionTitle] = useState<string>('');
 
-  const { data: questions, isLoading, isError } = useQuery<Question[]>({
-    queryKey: ['questions', contestId],
-    queryFn: async () => {
-      if (!contestId) return [];
-      const res = await axios.get(`/api/questions/${contestId}`);
-      return res.data.questions;
-    },
-    enabled: !!contestId,
-    staleTime: 1000 * 60,
-  });
+  useLayoutEffect(() => {
+    return () => {
+      setOpenAddQ(false);
+      setOpenDeleteQ(false);
+    };
+  }, []);
 
   return (
     <BoxContainer>
-      {/* Header Section */}
-      <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-4 mb-4">
+      <div className='w-full flex flex-col sm:flex-row items-center justify-between gap-4 mb-4'>
         <div className='flex flex-row items-center gap-2'>
-          <IconVersionsFilled className="w-5 h-5 sm:w-6 sm:h-6" />
-          <h2 className="font-bold text-xl sm:text-2xl">Questões</h2>
+          <IconVersionsFilled className='w-5 h-5 sm:w-6 sm:h-6' />
+          <h2 className='font-bold text-xl sm:text-2xl'>Questões</h2>
         </div>
-        <div className="w-full sm:w-auto">
+        <div className='w-full sm:w-auto'>
           <Button
-            variant="default"
-            className="w-full sm:w-auto bg-green-600 text-base p-6 hover:bg-green-700 hover:cursor-pointer"
+            variant='default'
+            className='w-full sm:w-auto bg-green-600 text-base p-6 hover:bg-green-700 hover:cursor-pointer'
             onClick={() => setOpenAddQ(true)}
           >
-            <IconCirclePlus className="mr-2 h-5 w-5" />
+            <IconCirclePlus className='mr-2 h-5 w-5' />
             Adicionar Questão
           </Button>
         </div>
       </div>
 
-      <div className="w-full">
-        {isLoading ? (
-          <p className="text-muted-foreground">Carregando questões...</p>
-        ) : isError ? (
-          <p className="text-destructive">Erro ao carregar questões.</p>
-        ) : !questions || questions.length === 0 ? (
-          <p className="text-muted-foreground">Nenhuma questão encontrada.</p>
+      <div className='w-full'>
+        {questions.length === 0 ? (
+          <p className='text-muted-foreground'>Nenhuma questão encontrada.</p>
         ) : (
-          <ul className="w-full space-y-2">
+          <ul className='w-full space-y-2'>
             {questions
               .slice()
               .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
               .map((q) => (
-                <li key={q.id} className="w-full border rounded-md p-3 flex justify-between items-center">
+                <li
+                  key={q.id}
+                  className='w-full border rounded-md p-3 flex justify-between items-center'
+                >
                   <CardQuestion question={q} />
 
-                  {/* Ações do card (ex: excluir) */}
-                  <div className="flex items-center gap-2">
+                  <div className='flex items-center gap-2'>
                     <Button
-                      variant="ghost"
-                      title="Excluir questão"
+                      variant='ghost'
+                      title='Excluir questão'
                       onClick={() => {
                         setDeleteQuestionId(q.id);
                         setDeleteQuestionTitle(q.title);
                         setOpenDeleteQ(true);
                       }}
                     >
-                      <IconTrashFilled color="red" />
+                      <IconTrashFilled color='red' />
                     </Button>
                   </div>
                 </li>
@@ -315,7 +345,11 @@ export default function BoxQuestions({
         )}
       </div>
 
-      <DialogAddQuestion open={openAddQ} setOpen={setOpenAddQ} contestId={contestId} />
+      <DialogAddQuestion
+        open={openAddQ}
+        setOpen={setOpenAddQ}
+        contestId={contestId}
+      />
       <CardDeleteQuestion
         open={openDeleteQ}
         setOpen={setOpenDeleteQ}

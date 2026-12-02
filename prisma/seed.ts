@@ -34,13 +34,15 @@ async function main() {
   });
 
   // Criar Maratona
+  const contestAdminPasswordHash = await bcrypt.hash('senha-da-mesa', 10);
+
   await prisma.contest.upsert({
     where: { slug: 'maratona-2025' },
     update: {},
     create: {
       name: 'Maratona Bokinha 2025',
       slug: 'maratona-2025',
-      adminPassword: 'senha-da-mesa',
+      adminPassword: contestAdminPasswordHash,
       startTime: new Date(),
       endTime: new Date(new Date().setDate(new Date().getDate() + 1)),
     }

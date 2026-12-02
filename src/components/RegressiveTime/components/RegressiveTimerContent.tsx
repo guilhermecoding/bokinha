@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ProgressBarTimerProps {
@@ -118,23 +118,24 @@ function ProgressBarTimer({
 }
 
 export interface RegressiveTimerContentProps {
-  startDate: Date; // Data de início da competição
+  startDate: Date | string; // Data de início da competição
+  clockOffsetMs?: number;
   onTimeExpired: () => void;
 }
 
-const calculateTimeLeft = (targetDate: Date): TimeLeft | null => {
-  const difference = targetDate.getTime() - new Date().getTime();
-  let timeLeft: TimeLeft | null = null;
+const calculateTimeLeft = (targetMs: number, nowMs: number): TimeLeft | null => {
+  const difference = targetMs - nowMs;
 
-  if (difference > 0) {
-    timeLeft = {
-      days: Math.floor(difference / (1000 * 60 * 60 * 24)),
-      hours: Math.floor((difference / (1000 * 60 * 60)) % 24),
-      minutes: Math.floor((difference / 1000 / 60) % 60),
-      seconds: Math.floor((difference / 1000) % 60),
-    };
+  if (difference <= 0) {
+    return null;
   }
-  return timeLeft;
+
+  return {
+    days: Math.floor(difference / (1000 * 60 * 60 * 24)),
+    hours: Math.floor((difference / (1000 * 60 * 60)) % 24),
+    minutes: Math.floor((difference / 1000 / 60) % 60),
+    seconds: Math.floor((difference / 1000) % 60),
+  };
 };
 
 type Label = 'day' | 'hour' | 'minute' | 'second';
@@ -195,57 +196,67 @@ function ElementTimer({
     );
 }
 
-export default function RegressiveTimerContent({ startDate, onTimeExpired }: RegressiveTimerContentProps) {
-  const [isHydrated] = useState(true);
-  const [timeLeft, setTimeLeft] = useState<TimeLeft | null>(() => calculateTimeLeft(startDate));
+export default function RegressiveTimerContent({
+  startDate,
+  clockOffsetMs = 0,
+  onTimeExpired,
+}: RegressiveTimerContentProps) {
+  const targetMs = useMemo(
+    () => (startDate instanceof Date ? startDate : new Date(startDate)).getTime(),
+    [startDate]
+  );
+  const [timeLeft, setTimeLeft] = useState<TimeLeft | null>(null);
+  const onTimeExpiredRef = useRef(onTimeExpired);
+  const expiredTargetRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const initialTime = calculateTimeLeft(startDate);
-    if (!initialTime) {
-      onTimeExpired();
-    }
-  }, [startDate, onTimeExpired]);
+    onTimeExpiredRef.current = onTimeExpired;
+  }, [onTimeExpired]);
 
   useEffect(() => {
-    if (!timeLeft || !isHydrated) {
-      return;
-    }
+    const syncTick = () => {
+      const nextTimeLeft = calculateTimeLeft(
+        targetMs,
+        Date.now() + clockOffsetMs
+      );
+      setTimeLeft(nextTimeLeft);
 
-    const timer = setInterval(() => {
-      const newTimeLeft = calculateTimeLeft(startDate);
-      setTimeLeft(newTimeLeft);
-
-      if (!newTimeLeft) {
-        clearInterval(timer);
-        onTimeExpired();
+      if (!nextTimeLeft && expiredTargetRef.current !== targetMs) {
+        expiredTargetRef.current = targetMs;
+        onTimeExpiredRef.current();
       }
-    }, 1000);
+    };
 
-    return () => clearInterval(timer);
-  }, [startDate, timeLeft, onTimeExpired, isHydrated]);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncTick();
+      }
+    };
 
-  // Não renderiza enquanto não está hidratado
-  if (!isHydrated) {
-    return <span>Carregando...</span>;
-  }
+    const initTimeout = setTimeout(syncTick, 0);
+    const timer = setInterval(syncTick, 1000);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearTimeout(initTimeout);
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [targetMs, clockOffsetMs]);
 
   if (timeLeft === null) {
     return <span>Só um instante...</span>;
   }
 
-  if (!timeLeft) {
-    return <span>Tempo esgotado!</span>;
-  }
-
   return (
-    <div className="flex flex-row gap-2">
-      <ElementTimer value={timeLeft.days} label="day" />
-      <span className="text-2xl sm:text-4xl font-bold mt-3 sm:mt-6">:</span>
-      <ElementTimer value={timeLeft.hours} label="hour" />
-      <span className="text-2xl sm:text-4xl font-bold mt-3 sm:mt-6">:</span>
-      <ElementTimer value={timeLeft.minutes} label="minute" />
-      <span className="text-2xl sm:text-4xl font-bold mt-3 sm:mt-6">:</span>
-      <ElementTimer value={timeLeft.seconds} label="second" />
+    <div className='flex flex-row gap-2'>
+      <ElementTimer value={timeLeft.days} label='day' />
+      <span className='text-2xl sm:text-4xl font-bold mt-3 sm:mt-6'>:</span>
+      <ElementTimer value={timeLeft.hours} label='hour' />
+      <span className='text-2xl sm:text-4xl font-bold mt-3 sm:mt-6'>:</span>
+      <ElementTimer value={timeLeft.minutes} label='minute' />
+      <span className='text-2xl sm:text-4xl font-bold mt-3 sm:mt-6'>:</span>
+      <ElementTimer value={timeLeft.seconds} label='second' />
     </div>
   );
 }

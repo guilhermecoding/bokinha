@@ -9,7 +9,6 @@ export async function proxy(req: NextRequest) {
 
   // 1️⃣ ROTAS SEMPRE PÚBLICAS (NUNCA PASSAM POR AUTH)
   if (
-    path === '/' ||
     path === '/login' ||
     path.startsWith('/og') ||
     path.startsWith('/api/og') ||
@@ -44,7 +43,7 @@ export async function proxy(req: NextRequest) {
   // 4️⃣ STUDENT
   if (!path.startsWith('/team')) {
     const url = req.nextUrl.clone();
-    url.pathname = `/team/${token.contestSlug}`;
+    url.pathname = token.contestSlug ? `/team/${token.contestSlug}` : '/login';
     return NextResponse.redirect(url);
   }
 

@@ -1,57 +1,67 @@
+import { notFound, redirect } from 'next/navigation';
 import Page from '@/components/Page';
-import Section from '@/components/Section';
+import { requireAdminSession, requireStudentSession } from '@/lib/auth';
+import {
+  computeContestScheduleVersion,
+  getContestBySlug,
+} from '@/services/contest/contest.service';
+import { listQuestionsByContest } from '@/services/question/question.service';
+import {
+  computeScoreboardVersion,
+  getContestScoreboard,
+} from '@/services/scoreboard/scoreboard.service';
+import { getUserContestMembership } from '@/services/user/user.service';
 import Scoreboard from './_components/Scoreboard';
-import prisma from '@/lib/prisma';
-import { notFound } from 'next/navigation';
-import { Metadata } from 'next';
-
-export const metadata: Metadata = {
-  title: 'BOKINHA - Placar',
-  description: 'Placar detalhado do contest.',
-};
 
 export default async function ScoreboardPage({
-  slugContest
+  params,
+  role,
 }: {
-  slugContest: string
+  params: Promise<{ slug_contest: string }>;
+  role: 'ADMIN' | 'STUDENT';
 }) {
+  const { slug_contest: slugContest } = await params;
 
-  let contest;
-  try {
-    contest = await prisma.contest.findUnique({ 
-      where: { slug: slugContest },
-      select: {
-        id: true,
-        name: true,
-        startTime: true,
-        endTime: true
+  const session =
+    role === 'ADMIN'
+      ? await requireAdminSession()
+      : await requireStudentSession(slugContest);
+
+  const contest = await getContestBySlug(slugContest);
+
+  if (!contest) {
+    if (role === 'STUDENT') {
+      const membership = await getUserContestMembership(session.user.id);
+      if (membership?.contestSlug && membership.contestSlug !== slugContest) {
+        redirect(`/team/${membership.contestSlug}/score`);
       }
-    });
-
-    if (!contest) {
-      notFound();
     }
-  } catch (err) {
-    throw new Error(`Ocorreu um erro ao buscar o Contest: ${err}`);
+    notFound();
   }
-  // const startFormatted = contest.startTime
-  //   ? new Date(contest.startTime).toLocaleString('pt-BR')
-  //   : '—';
-  // const endFormatted = contest.endTime
-  //   ? new Date(contest.endTime).toLocaleString('pt-BR')
-  //   : '—';
 
-    return (
-        <Page>
-            <Section className='flex justify-center'>
-                <h1 className='font-bold text-4xl text-gray-800'>{contest.name}</h1>
-            </Section>
+  const [questions, scoreboardData] = await Promise.all([
+    listQuestionsByContest(contest.id),
+    getContestScoreboard(contest.id),
+  ]);
 
-            <Section className='mt-4'>
-              {/* <div>Início: {startFormatted}</div>
-              <div>Fim: {endFormatted}</div> */}
-              <Scoreboard contestId={contest.id} />
-            </Section>
-        </Page>
-    );
+  const initialVersion = computeScoreboardVersion(
+    questions,
+    scoreboardData.scoreboard
+  );
+  const initialScheduleVersion = computeContestScheduleVersion(contest);
+
+  return (
+    <Page>
+      <Scoreboard
+        contestId={contest.id}
+        initialContestName={contest.name}
+        initialContestSlug={contest.slug}
+        initialScheduleVersion={initialScheduleVersion}
+        role={role}
+        initialQuestions={questions}
+        initialScoreboard={scoreboardData.scoreboard}
+        initialVersion={initialVersion}
+      />
+    </Page>
+  );
 }
