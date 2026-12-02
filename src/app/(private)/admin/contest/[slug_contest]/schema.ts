@@ -88,6 +88,32 @@ export const deleteStudentSchema = z.object({
   contestId: z.string().min(1, 'ID da competição é obrigatório'),
 });
 
+const updateStudentFields = {
+  name: z.string().trim().min(1, 'Nome é obrigatório'),
+  email: z.email('Email inválido'),
+  password: z
+    .string()
+    .refine((value) => value === '' || value.length >= 6, {
+      message: 'Senha deve ter ao menos 6 caracteres',
+    }),
+  schoolClass: z.string().optional(),
+  age: z.number().int().positive().max(120, 'Idade inválida').optional(),
+};
+
+export const updateStudentFormSchema = z.object(updateStudentFields);
+
+export const updateStudentSchema = z.object({
+  ...updateStudentFields,
+  studentId: z.string().min(1, 'ID do estudante é obrigatório'),
+  contestId: z.string().min(1, 'ID da competição é obrigatório'),
+});
+
+export const unsolveQuestionSchema = z.object({
+  solvedQuestionId: z.string().min(1, 'ID da confirmação é obrigatório'),
+  contestId: z.string().min(1, 'ID da competição é obrigatório'),
+});
+
 export type UpdateContestFormInput = z.infer<typeof updateContestFormSchema>;
 export type CreateQuestionFormInput = z.infer<typeof createQuestionFormSchema>;
 export type CreateStudentFormInput = z.infer<typeof createStudentFormSchema>;
+export type UpdateStudentFormInput = z.infer<typeof updateStudentFormSchema>;

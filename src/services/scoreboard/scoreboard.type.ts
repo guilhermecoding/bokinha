@@ -14,6 +14,7 @@ export type ScoreboardSolvedItemDTO = {
   balloonColor: string | null;
   order: number | null;
   title: string | null;
+  balloonDelivered: boolean;
 };
 
 export type ScoreboardEntryDTO = {
@@ -33,6 +34,7 @@ export type ContestScoreboardDTO = {
 
 export type ScoreboardEventReason =
   | 'question_solved'
+  | 'question_unsolved'
   | 'questions_changed'
   | 'students_changed'
   | 'contest_updated'

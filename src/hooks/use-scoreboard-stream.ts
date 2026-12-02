@@ -90,6 +90,52 @@ export function useScoreboardStream({
     }
   }, []);
 
+  const applyLocalUnsolve = useCallback((solvedQuestionId: string) => {
+    setScoreboard((current) => {
+      const updated = current.map((entry) => {
+        const remaining = entry.solvedQuestions.filter(
+          (item) => item.id !== solvedQuestionId
+        );
+        if (remaining.length === entry.solvedQuestions.length) {
+          return entry;
+        }
+
+        let lastSolvedAt: string | null = null;
+        let lastSolvedAtMs = -Infinity;
+        for (const item of remaining) {
+          const ms = Date.parse(item.solvedAt);
+          if (Number.isFinite(ms) && ms > lastSolvedAtMs) {
+            lastSolvedAtMs = ms;
+            lastSolvedAt = item.solvedAt;
+          }
+        }
+
+        return {
+          ...entry,
+          solvedCount: remaining.length,
+          lastSolvedAt,
+          solvedQuestions: remaining,
+        };
+      });
+
+      return updated
+        .slice()
+        .sort((a, b) => {
+          if (b.solvedCount !== a.solvedCount) {
+            return b.solvedCount - a.solvedCount;
+          }
+          const aTime = a.lastSolvedAt
+            ? Date.parse(a.lastSolvedAt)
+            : Number.POSITIVE_INFINITY;
+          const bTime = b.lastSolvedAt
+            ? Date.parse(b.lastSolvedAt)
+            : Number.POSITIVE_INFINITY;
+          return aTime - bTime;
+        });
+    });
+    setLastUpdate(new Date().toLocaleTimeString('pt-BR'));
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => {
       setLastUpdate(new Date().toLocaleTimeString('pt-BR'));
@@ -307,5 +353,6 @@ export function useScoreboardStream({
     connectionStatus,
     lastUpdate,
     seedInitialScoreboardVersion,
+    applyLocalUnsolve,
   };
 }
