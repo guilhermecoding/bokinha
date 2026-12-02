@@ -10,14 +10,21 @@ import { updateContest } from '@/services/contest/contest.service';
 import {
   createQuestion,
   deleteQuestion,
+  unsolveQuestionByAdmin,
 } from '@/services/question/question.service';
-import { createStudent, deleteStudent } from '@/services/user/user.service';
+import {
+  createStudent,
+  deleteStudent,
+  updateStudent,
+} from '@/services/user/user.service';
 import {
   createQuestionSchema,
   createStudentSchema,
   deleteQuestionSchema,
   deleteStudentSchema,
+  unsolveQuestionSchema,
   updateContestSchema,
+  updateStudentSchema,
 } from './schema';
 
 export const updateContestAction = adminActionClient
@@ -118,4 +125,48 @@ export const deleteStudentAction = adminActionClient
     });
 
     return { id: deleted.id };
+  });
+
+export const updateStudentAction = adminActionClient
+  .metadata({ actionName: 'updateStudent' })
+  .inputSchema(updateStudentSchema)
+  .action(async ({ parsedInput }) => {
+    try {
+      const student = await updateStudent(parsedInput);
+
+      updateTag(CACHE_TAGS.contestStudents(parsedInput.contestId));
+      updateTag(CACHE_TAGS.contestScoreboard(parsedInput.contestId));
+      updateTag(CACHE_TAGS.contestTasks(parsedInput.contestId));
+      await publishScoreboardEvent({
+        contestId: parsedInput.contestId,
+        reason: 'students_changed',
+      });
+
+      return { student };
+    } catch (error) {
+      if (error instanceof ConflictError && error.field === 'email') {
+        returnValidationErrors(updateStudentSchema, {
+          email: { _errors: [error.message] },
+        });
+      }
+      throw error;
+    }
+  });
+
+export const unsolveQuestionAction = adminActionClient
+  .metadata({ actionName: 'unsolveQuestion' })
+  .inputSchema(unsolveQuestionSchema)
+  .action(async ({ parsedInput }) => {
+    const result = await unsolveQuestionByAdmin(parsedInput);
+
+    updateTag(CACHE_TAGS.userSolvedQuestions(result.userId, result.contestId));
+    updateTag(CACHE_TAGS.contestStudents(result.contestId));
+    updateTag(CACHE_TAGS.contestScoreboard(result.contestId));
+    updateTag(CACHE_TAGS.contestTasks(result.contestId));
+    await publishScoreboardEvent({
+      contestId: result.contestId,
+      reason: 'question_unsolved',
+    });
+
+    return result;
   });

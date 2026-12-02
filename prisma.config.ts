@@ -12,6 +12,6 @@ export default defineConfig({
   datasource: {
     // prisma generate (postinstall) does not connect to the database.
     // env() throws when DATABASE_URL is missing and fails every CLI command.
-    url: process.env.DATABASE_URL ?? '',
+    url: process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL || '',
   },
 });

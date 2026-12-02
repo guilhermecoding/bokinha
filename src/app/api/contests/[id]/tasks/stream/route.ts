@@ -4,23 +4,15 @@ import { getAuthSession } from '@/lib/auth';
 import log from '@/lib/log';
 import prisma from '@/lib/prisma';
 import {
-  isPgListenHealthy,
+  getCoalescedContestSchedule,
+  getCoalescedTasksSnapshot,
   subscribeScoreboardEvents,
 } from '@/lib/scoreboard-events';
-import {
-  getContestScheduleLightweightFingerprint,
-  getFreshContestSchedule,
-} from '@/services/contest/contest.service';
-import {
-  getFreshTasksSnapshot,
-  getTasksLightweightFingerprint,
-} from '@/services/task/task.service';
 
 export const maxDuration = 60;
 
 const APP_NAME = 'tasks-sse';
 const HEARTBEAT_INTERVAL_MS = 15_000;
-const FALLBACK_CHECK_INTERVAL_MS = 4_000;
 const DEBOUNCE_MS = 150;
 
 function resolveStreamTtlMs(): number {
@@ -123,8 +115,6 @@ export async function GET(
       let closed = false;
       let lastSentTasksVersion: string | null = since;
       let lastSentScheduleVersion: string | null = scheduleSince;
-      let lastTasksFingerprint: string | null = null;
-      let lastScheduleFingerprint: string | null = null;
       let isPushingTasks = false;
       let pendingTasksPush = false;
       let isPushingSchedule = false;
@@ -132,7 +122,6 @@ export async function GET(
       let debounceTasksTimer: ReturnType<typeof setTimeout> | null = null;
       let debounceScheduleTimer: ReturnType<typeof setTimeout> | null = null;
       let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-      let fallbackTimer: ReturnType<typeof setInterval> | null = null;
       let ttlTimer: ReturnType<typeof setTimeout> | null = null;
       let unsubscribe: (() => void) | null = null;
 
@@ -156,10 +145,6 @@ export async function GET(
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
-        }
-        if (fallbackTimer) {
-          clearInterval(fallbackTimer);
-          fallbackTimer = null;
         }
         if (ttlTimer) {
           clearTimeout(ttlTimer);
@@ -205,7 +190,7 @@ export async function GET(
         try {
           do {
             pendingSchedulePush = false;
-            const schedule = await getFreshContestSchedule(contestId);
+            const schedule = await getCoalescedContestSchedule(contestId);
             if (closed || !schedule) {
               return;
             }
@@ -241,7 +226,7 @@ export async function GET(
         try {
           do {
             pendingTasksPush = false;
-            const snapshot = await getFreshTasksSnapshot(contestId);
+            const snapshot = await getCoalescedTasksSnapshot(contestId);
 
             if (!closed && snapshot.version !== lastSentTasksVersion) {
               lastSentTasksVersion = snapshot.version;
@@ -284,13 +269,20 @@ export async function GET(
 
       sendRaw('retry: 1500\n\n');
 
-      unsubscribe = subscribeScoreboardEvents(contestId, (event) => {
-        if (event.reason === 'contest_updated') {
-          scheduleSchedulePush();
-          return;
+      unsubscribe = subscribeScoreboardEvents(
+        contestId,
+        (event) => {
+          if (event.reason === 'contest_updated') {
+            scheduleSchedulePush();
+            return;
+          }
+          scheduleTasksPush();
+        },
+        {
+          wantsScoreboard: false,
+          wantsTasks: true,
         }
-        scheduleTasksPush();
-      });
+      );
 
       request.signal.addEventListener('abort', cleanup, { once: true });
 
@@ -303,46 +295,6 @@ export async function GET(
         cleanup();
       }, streamTtlMs);
 
-      fallbackTimer = setInterval(() => {
-        if (closed || isPgListenHealthy()) {
-          return;
-        }
-
-        void (async () => {
-          try {
-            const [nextScheduleFp, nextTasksFp] = await Promise.all([
-              getContestScheduleLightweightFingerprint(contestId),
-              getTasksLightweightFingerprint(contestId),
-            ]);
-
-            if (closed) {
-              return;
-            }
-
-            if (
-              lastScheduleFingerprint !== null &&
-              nextScheduleFp !== lastScheduleFingerprint
-            ) {
-              scheduleSchedulePush();
-            }
-            lastScheduleFingerprint = nextScheduleFp;
-
-            if (
-              lastTasksFingerprint !== null &&
-              nextTasksFp !== lastTasksFingerprint
-            ) {
-              scheduleTasksPush();
-            }
-            lastTasksFingerprint = nextTasksFp;
-          } catch (err) {
-            log(APP_NAME, 'WARNING', 'Erro no fallback de fingerprint SSE', {
-              contestId,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        })();
-      }, FALLBACK_CHECK_INTERVAL_MS);
-
       void (async () => {
         await pushFreshSchedule();
         if (!closed) {
@@ -350,18 +302,6 @@ export async function GET(
         }
         if (!closed && lastSentTasksVersion === since) {
           sendRaw(': connected\n\n');
-        }
-        if (!closed && !isPgListenHealthy()) {
-          try {
-            const [schedFp, tasksFp] = await Promise.all([
-              getContestScheduleLightweightFingerprint(contestId),
-              getTasksLightweightFingerprint(contestId),
-            ]);
-            lastScheduleFingerprint = schedFp;
-            lastTasksFingerprint = tasksFp;
-          } catch {
-            // Será reavaliado no próximo ciclo de fallback
-          }
         }
       })();
     },

@@ -4,24 +4,16 @@ import { getAuthSession } from '@/lib/auth';
 import log from '@/lib/log';
 import prisma from '@/lib/prisma';
 import {
-  isPgListenHealthy,
+  getCoalescedContestSchedule,
+  getCoalescedScoreboardSnapshot,
   subscribeScoreboardEvents,
 } from '@/lib/scoreboard-events';
-import {
-  getContestScheduleLightweightFingerprint,
-  getFreshContestSchedule,
-} from '@/services/contest/contest.service';
-import {
-  getFreshScoreboardSnapshot,
-  getScoreboardLightweightFingerprint,
-} from '@/services/scoreboard/scoreboard.service';
 import { getUserContestMembership } from '@/services/user/user.service';
 
 export const maxDuration = 60;
 
 const APP_NAME = 'scoreboard-sse';
 const HEARTBEAT_INTERVAL_MS = 15_000;
-const FALLBACK_CHECK_INTERVAL_MS = 4_000;
 const DEBOUNCE_MS = 150;
 
 function resolveStreamTtlMs(): number {
@@ -129,8 +121,6 @@ export async function GET(
       let closed = false;
       let lastSentScoreboardVersion: string | null = since;
       let lastSentScheduleVersion: string | null = scheduleSince;
-      let lastScoreboardFingerprint: string | null = null;
-      let lastScheduleFingerprint: string | null = null;
       let isPushingScoreboard = false;
       let pendingScoreboardPush = false;
       let isPushingSchedule = false;
@@ -138,7 +128,6 @@ export async function GET(
       let debounceScoreboardTimer: ReturnType<typeof setTimeout> | null = null;
       let debounceScheduleTimer: ReturnType<typeof setTimeout> | null = null;
       let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-      let fallbackTimer: ReturnType<typeof setInterval> | null = null;
       let ttlTimer: ReturnType<typeof setTimeout> | null = null;
       let unsubscribe: (() => void) | null = null;
 
@@ -162,10 +151,6 @@ export async function GET(
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
           heartbeatTimer = null;
-        }
-        if (fallbackTimer) {
-          clearInterval(fallbackTimer);
-          fallbackTimer = null;
         }
         if (ttlTimer) {
           clearTimeout(ttlTimer);
@@ -212,7 +197,7 @@ export async function GET(
           let sentScheduleOnFirstPass = false;
           do {
             pendingSchedulePush = false;
-            const schedule = await getFreshContestSchedule(contestId);
+            const schedule = await getCoalescedContestSchedule(contestId);
             if (closed) {
               return;
             }
@@ -260,7 +245,7 @@ export async function GET(
         try {
           do {
             pendingScoreboardPush = false;
-            const snapshot = await getFreshScoreboardSnapshot(contestId);
+            const snapshot = await getCoalescedScoreboardSnapshot(contestId);
 
             if (!closed && snapshot.version !== lastSentScoreboardVersion) {
               lastSentScoreboardVersion = snapshot.version;
@@ -303,15 +288,22 @@ export async function GET(
 
       sendRaw('retry: 1500\n\n');
 
-      unsubscribe = subscribeScoreboardEvents(contestId, (event) => {
-        if (event.reason === 'contest_updated') {
-          scheduleSchedulePush();
-          return;
+      unsubscribe = subscribeScoreboardEvents(
+        contestId,
+        (event) => {
+          if (event.reason === 'contest_updated') {
+            scheduleSchedulePush();
+            return;
+          }
+          if (mode === 'full') {
+            scheduleScoreboardPush();
+          }
+        },
+        {
+          wantsScoreboard: mode === 'full',
+          wantsTasks: false,
         }
-        if (mode === 'full') {
-          scheduleScoreboardPush();
-        }
-      });
+      );
 
       request.signal.addEventListener('abort', cleanup, { once: true });
 
@@ -324,51 +316,6 @@ export async function GET(
         cleanup();
       }, streamTtlMs);
 
-      fallbackTimer = setInterval(() => {
-        if (closed || isPgListenHealthy()) {
-          return;
-        }
-
-        void (async () => {
-          try {
-            const [nextScheduleFp, nextScoreboardFp] = await Promise.all([
-              getContestScheduleLightweightFingerprint(contestId),
-              mode === 'full'
-                ? getScoreboardLightweightFingerprint(contestId)
-                : Promise.resolve(null),
-            ]);
-
-            if (closed) {
-              return;
-            }
-
-            if (
-              lastScheduleFingerprint !== null &&
-              nextScheduleFp !== lastScheduleFingerprint
-            ) {
-              scheduleSchedulePush();
-            }
-            lastScheduleFingerprint = nextScheduleFp;
-
-            if (
-              mode === 'full' &&
-              lastScoreboardFingerprint !== null &&
-              nextScoreboardFp !== lastScoreboardFingerprint
-            ) {
-              scheduleScoreboardPush();
-            }
-            if (mode === 'full') {
-              lastScoreboardFingerprint = nextScoreboardFp;
-            }
-          } catch (err) {
-            log(APP_NAME, 'WARNING', 'Erro no fallback de fingerprint SSE', {
-              contestId,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        })();
-      }, FALLBACK_CHECK_INTERVAL_MS);
-
       void (async () => {
         await pushFreshSchedule(true);
         if (!closed && mode === 'full') {
@@ -376,22 +323,6 @@ export async function GET(
         }
         if (!closed && lastSentScoreboardVersion === since) {
           sendRaw(': connected\n\n');
-        }
-        if (!closed && !isPgListenHealthy()) {
-          try {
-            const [schedFp, sbFp] = await Promise.all([
-              getContestScheduleLightweightFingerprint(contestId),
-              mode === 'full'
-                ? getScoreboardLightweightFingerprint(contestId)
-                : Promise.resolve(null),
-            ]);
-            lastScheduleFingerprint = schedFp;
-            if (mode === 'full') {
-              lastScoreboardFingerprint = sbFp;
-            }
-          } catch {
-            // Será reavaliado no próximo ciclo de fallback
-          }
         }
       })();
     },

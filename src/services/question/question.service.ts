@@ -16,6 +16,8 @@ import type {
   SolveQuestionResult,
   SolveQuestionServiceInput,
   TeamQuestionDTO,
+  UnsolveQuestionResult,
+  UnsolveQuestionServiceInput,
 } from './question.type';
 
 const APP_NAME = 'question-service';
@@ -302,5 +304,58 @@ export async function solveQuestionWithAdminPassword(
     alreadySolved: false,
     questionId: question.id,
     contestId: question.contestId,
+  };
+}
+
+export async function unsolveQuestionByAdmin(
+  input: UnsolveQuestionServiceInput
+): Promise<UnsolveQuestionResult> {
+  const existing = await prisma.solvedQuestion.findUnique({
+    where: { id: input.solvedQuestionId },
+    select: {
+      id: true,
+      userId: true,
+      questionId: true,
+      question: {
+        select: {
+          contestId: true,
+        },
+      },
+      balloonTask: {
+        select: {
+          delivered: true,
+        },
+      },
+    },
+  });
+
+  if (!existing) {
+    throw new NotFoundError('Confirmação de questão não encontrada');
+  }
+
+  if (existing.question.contestId !== input.contestId) {
+    throw new ForbiddenError('Confirmação não pertence a esta competição');
+  }
+
+  await prisma.solvedQuestion.delete({
+    where: { id: existing.id },
+  });
+
+  const hadDeliveredBalloon = Boolean(existing.balloonTask?.delivered);
+
+  log(APP_NAME, 'INFO', 'Confirmação de questão desfeita por administrador', {
+    solvedQuestionId: existing.id,
+    userId: existing.userId,
+    questionId: existing.questionId,
+    contestId: existing.question.contestId,
+    hadDeliveredBalloon,
+  });
+
+  return {
+    solvedQuestionId: existing.id,
+    userId: existing.userId,
+    questionId: existing.questionId,
+    contestId: existing.question.contestId,
+    hadDeliveredBalloon,
   };
 }

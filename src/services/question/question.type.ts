@@ -34,3 +34,16 @@ export type SolveQuestionResult = {
   questionId: string;
   contestId: string;
 };
+
+export type UnsolveQuestionServiceInput = {
+  solvedQuestionId: string;
+  contestId: string;
+};
+
+export type UnsolveQuestionResult = {
+  solvedQuestionId: string;
+  userId: string;
+  questionId: string;
+  contestId: string;
+  hadDeliveredBalloon: boolean;
+};

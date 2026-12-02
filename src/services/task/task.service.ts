@@ -157,21 +157,25 @@ export async function getFreshTasksSnapshot(
 export async function getTasksLightweightFingerprint(
   contestId: string
 ): Promise<string> {
-  const [agg, deliveredCount] = await Promise.all([
-    prisma.balloonTask.aggregate({
-      where: { contestId },
-      _count: { _all: true },
-      _max: {
-        updatedAt: true,
-        sequenceNumber: true,
-      },
-    }),
-    prisma.balloonTask.count({
-      where: { contestId, delivered: true },
-    }),
-  ]);
+  const rows = await prisma.$queryRaw<
+    Array<{
+      task_count: number;
+      delivered_count: number;
+      max_task_updated_at: Date | null;
+      max_sequence_number: number;
+      max_student_updated_at: Date | null;
+    }>
+  >`
+    SELECT
+      (SELECT COUNT(*)::int FROM "balloon_tasks" WHERE "contest_id" = ${contestId}) AS "task_count",
+      (SELECT COUNT(*)::int FROM "balloon_tasks" WHERE "contest_id" = ${contestId} AND "delivered" = true) AS "delivered_count",
+      (SELECT MAX("updated_at") FROM "balloon_tasks" WHERE "contest_id" = ${contestId}) AS "max_task_updated_at",
+      (SELECT COALESCE(MAX("sequence_number"), 0)::int FROM "balloon_tasks" WHERE "contest_id" = ${contestId}) AS "max_sequence_number",
+      (SELECT MAX("updated_at") FROM "users" WHERE "contest_id" = ${contestId} AND "role"::text = 'STUDENT') AS "max_student_updated_at"
+  `;
 
-  return `${agg._count._all}:${deliveredCount}:${agg._max.updatedAt?.getTime() ?? 0}:${agg._max.sequenceNumber ?? 0}`;
+  const row = rows[0];
+  return `${row?.task_count ?? 0}:${row?.delivered_count ?? 0}:${row?.max_task_updated_at?.getTime() ?? 0}:${row?.max_sequence_number ?? 0}:${row?.max_student_updated_at?.getTime() ?? 0}`;
 }
 
 export async function toggleBalloonTaskDelivery(
