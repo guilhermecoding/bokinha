@@ -2,47 +2,226 @@ import bcrypt, { compare } from 'bcryptjs';
 import { cacheLife, cacheTag } from 'next/cache';
 import { Prisma } from '../../../generated/prisma/client';
 import { CACHE_TAGS } from '@/lib/cache-tags';
-import { ConflictError, NotFoundError } from '@/lib/errors';
+import {
+  ConflictError,
+  InvalidCredentialsError,
+  NotFoundError,
+} from '@/lib/errors';
+import getContestStatus, { type ContestStatus } from '@/lib/get-content-status';
 import log from '@/lib/log';
 import prisma from '@/lib/prisma';
 import type {
   AuthenticatedUserDTO,
   CreateStudentServiceInput,
   DeleteStudentResult,
+  LoginAccountOptionDTO,
+  ResolveLoginAccountsResult,
   StudentDTO,
   UserContestMembershipDTO,
 } from './user.type';
 
 const APP_NAME = 'user-service';
 
-export async function authenticateUser(
+const PT_BR_COLLATOR = new Intl.Collator('pt-BR', {
+  sensitivity: 'base',
+  numeric: true,
+});
+
+const LOGIN_STATUS_PRIORITY: Record<ContestStatus, number> = {
+  RUNNING: 0,
+  BEFORE: 1,
+  FINISHED: 2,
+};
+
+function isEmailConflictPrismaError(err: unknown): boolean {
+  if (
+    !(err instanceof Prisma.PrismaClientKnownRequestError) ||
+    err.code !== 'P2002'
+  ) {
+    return false;
+  }
+
+  const meta = err.meta as
+    | {
+        target?: unknown;
+        driverAdapterError?: {
+          cause?: {
+            constraint?: {
+              fields?: unknown;
+            };
+          };
+        };
+      }
+    | undefined;
+
+  if (typeof meta?.target === 'string' && meta.target.includes('email')) {
+    return true;
+  }
+
+  if (Array.isArray(meta?.target) && meta.target.includes('email')) {
+    return true;
+  }
+
+  const driverFields = meta?.driverAdapterError?.cause?.constraint?.fields;
+  if (Array.isArray(driverFields) && driverFields.includes('email')) {
+    return true;
+  }
+
+  return false;
+}
+
+async function findMatchingLoginUsers(
   email: string,
-  password: string
-): Promise<AuthenticatedUserDTO> {
+  password: string,
+  userId?: string
+) {
   const normalizedEmail = email.trim().toLowerCase();
 
   if (!normalizedEmail || !password) {
-    throw new Error('Email e senha obrigatórios');
+    throw new InvalidCredentialsError('Email e senha obrigatórios');
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email: normalizedEmail },
-    include: {
+  const candidates = await prisma.user.findMany({
+    where: {
+      email: normalizedEmail,
+      ...(userId ? { id: userId } : {}),
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      password: true,
+      role: true,
+      createdAt: true,
+      contestId: true,
       contest: {
-        select: { slug: true },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          startTime: true,
+          endTime: true,
+        },
       },
     },
   });
 
-  if (!user) {
-    throw new Error('Usuário não encontrado');
+  if (candidates.length === 0) {
+    throw new InvalidCredentialsError('Email ou senha inválidos');
   }
 
-  const passwordMatch = await compare(password, user.password);
+  const checks = await Promise.all(
+    candidates.map(async (candidate) => ({
+      candidate,
+      matches: await compare(password, candidate.password),
+    }))
+  );
 
-  if (!passwordMatch) {
-    throw new Error('Senha incorreta');
+  const matched = checks
+    .filter((entry) => entry.matches)
+    .map((entry) => entry.candidate);
+
+  if (matched.length === 0) {
+    throw new InvalidCredentialsError('Email ou senha inválidos');
   }
+
+  const nowMs = Date.now();
+
+  matched.sort((a, b) => {
+    if (a.role !== b.role) {
+      return a.role === 'ADMIN' ? -1 : 1;
+    }
+
+    const aStatus = a.contest
+      ? getContestStatus(a.contest.startTime, a.contest.endTime, nowMs)
+      : null;
+    const bStatus = b.contest
+      ? getContestStatus(b.contest.startTime, b.contest.endTime, nowMs)
+      : null;
+
+    const aPriority = aStatus ? LOGIN_STATUS_PRIORITY[aStatus] : 3;
+    const bPriority = bStatus ? LOGIN_STATUS_PRIORITY[bStatus] : 3;
+
+    if (aPriority !== bPriority) {
+      return aPriority - bPriority;
+    }
+
+    if (a.contest && b.contest && aStatus === bStatus) {
+      if (aStatus === 'RUNNING') {
+        const startDiff =
+          b.contest.startTime.getTime() - a.contest.startTime.getTime();
+        if (startDiff !== 0) {
+          return startDiff;
+        }
+      } else if (aStatus === 'BEFORE') {
+        const startDiff =
+          a.contest.startTime.getTime() - b.contest.startTime.getTime();
+        if (startDiff !== 0) {
+          return startDiff;
+        }
+      } else if (aStatus === 'FINISHED') {
+        const endDiff =
+          b.contest.endTime.getTime() - a.contest.endTime.getTime();
+        if (endDiff !== 0) {
+          return endDiff;
+        }
+      }
+
+      const nameDiff = PT_BR_COLLATOR.compare(
+        a.contest.name,
+        b.contest.name
+      );
+      if (nameDiff !== 0) {
+        return nameDiff;
+      }
+    }
+
+    return b.createdAt.getTime() - a.createdAt.getTime();
+  });
+
+  return { matched, nowMs };
+}
+
+export async function resolveLoginAccounts(
+  email: string,
+  password: string
+): Promise<ResolveLoginAccountsResult> {
+  const { matched, nowMs } = await findMatchingLoginUsers(email, password);
+
+  const options: LoginAccountOptionDTO[] = matched.map((user) => ({
+    userId: user.id,
+    role: user.role,
+    contestId: user.contest?.id ?? user.contestId ?? null,
+    contestName: user.contest?.name ?? null,
+    contestSlug: user.contest?.slug ?? null,
+    contestStatus: user.contest
+      ? getContestStatus(user.contest.startTime, user.contest.endTime, nowMs)
+      : null,
+    contestStartTime: user.contest
+      ? user.contest.startTime.toISOString()
+      : null,
+    contestEndTime: user.contest ? user.contest.endTime.toISOString() : null,
+  }));
+
+  if (options.length === 1) {
+    return { status: 'authenticated', option: options[0] };
+  }
+
+  return { status: 'multiple', options };
+}
+
+export async function authenticateUser(
+  email: string,
+  password: string,
+  userId?: string
+): Promise<AuthenticatedUserDTO> {
+  const { matched } = await findMatchingLoginUsers(email, password, userId);
+
+  if (matched.length > 1) {
+    throw new InvalidCredentialsError('Selecione a competição para continuar');
+  }
+
+  const user = matched[0];
 
   return {
     id: user.id,
@@ -74,8 +253,14 @@ export async function listStudentsByContest(
       createdAt: true,
       updatedAt: true,
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ name: 'asc' }, { email: 'asc' }],
   });
+
+  students.sort(
+    (a, b) =>
+      PT_BR_COLLATOR.compare(a.name, b.name) ||
+      PT_BR_COLLATOR.compare(a.email, b.email)
+  );
 
   return students.map((student) => ({
     id: student.id,
@@ -108,13 +293,21 @@ export async function createStudent(
     }
   }
 
-  const existing = await prisma.user.findUnique({
-    where: { email },
+  const existing = await prisma.user.findFirst({
+    where: {
+      email,
+      contestId,
+    },
     select: { id: true },
   });
 
   if (existing) {
-    throw new ConflictError('Email já cadastrado', 'email');
+    throw new ConflictError(
+      contestId
+        ? 'Email já cadastrado nesta competição'
+        : 'Email já cadastrado',
+      'email'
+    );
   }
 
   const hashedPassword = await bcrypt.hash(input.password, 10);
@@ -156,18 +349,13 @@ export async function createStudent(
       updatedAt: user.updatedAt.toISOString(),
     };
   } catch (err: unknown) {
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === 'P2002'
-    ) {
-      const meta = err.meta as { target?: unknown } | undefined;
-      if (
-        meta &&
-        Array.isArray(meta.target) &&
-        (meta.target as string[]).includes('email')
-      ) {
-        throw new ConflictError('Email já cadastrado', 'email');
-      }
+    if (isEmailConflictPrismaError(err)) {
+      throw new ConflictError(
+        contestId
+          ? 'Email já cadastrado nesta competição'
+          : 'Email já cadastrado',
+        'email'
+      );
     }
     throw err;
   }

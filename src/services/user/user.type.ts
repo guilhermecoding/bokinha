@@ -1,3 +1,4 @@
+import type { ContestStatus } from '@/lib/get-content-status';
 import type { Role } from '../../../generated/prisma/enums';
 
 export type AuthenticatedUserDTO = {
@@ -7,6 +8,21 @@ export type AuthenticatedUserDTO = {
   role: Role;
   contestSlug?: string;
 };
+
+export type LoginAccountOptionDTO = {
+  userId: string;
+  role: Role;
+  contestId: string | null;
+  contestName: string | null;
+  contestSlug: string | null;
+  contestStatus: ContestStatus | null;
+  contestStartTime: string | null;
+  contestEndTime: string | null;
+};
+
+export type ResolveLoginAccountsResult =
+  | { status: 'authenticated'; option: LoginAccountOptionDTO }
+  | { status: 'multiple'; options: LoginAccountOptionDTO[] };
 
 export type StudentDTO = {
   id: string;
