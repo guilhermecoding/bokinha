@@ -1,17 +1,35 @@
+import { Suspense } from 'react';
+import type { Metadata } from 'next';
+import Page from '@/components/Page';
+import Section from '@/components/Section';
 import ScoreboardPage from '@/components/ScoreboardPage/ScoreBoardPage';
-import { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: 'BOKINHA - Placar',
   description: 'Placar detalhado do contest.',
 };
 
-export default async function TeamScoreboardPage({
-  params
+function ScoreboardPageSkeleton() {
+  return (
+    <Page>
+      <Section className='flex justify-center'>
+        <div className='h-10 w-64 rounded bg-muted animate-pulse' />
+      </Section>
+      <Section className='mt-4'>
+        <div className='h-64 w-full rounded bg-white border border-gray-300 animate-pulse' />
+      </Section>
+    </Page>
+  );
+}
+
+export default function TeamScoreboardPage({
+  params,
 }: {
-  params: Promise<{ slug_contest: string }>
+  params: Promise<{ slug_contest: string }>;
 }) {
-  const { slug_contest: slugContest } = await params;
-  
-  return <ScoreboardPage slugContest={slugContest} />;
+  return (
+    <Suspense fallback={<ScoreboardPageSkeleton />}>
+      <ScoreboardPage params={params} role='STUDENT' />
+    </Suspense>
+  );
 }

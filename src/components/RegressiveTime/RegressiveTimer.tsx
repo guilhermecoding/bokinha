@@ -10,7 +10,7 @@ const RegressiveTimerClient = dynamic(
 export default function RegressiveTimer({
     startDate
 }: {
-    startDate: Date
+    startDate: Date | string
 }) {
     return <RegressiveTimerClient startDate={startDate} />;
 }

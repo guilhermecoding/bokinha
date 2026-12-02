@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 export default function RegressiveTimerClient({
     startDate
 }: {
-    startDate: Date
+    startDate: Date | string
 }) {
     const router = useRouter();
 

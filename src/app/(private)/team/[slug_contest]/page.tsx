@@ -1,91 +1,160 @@
-import Page from '@/components/Page';
-import Section from '@/components/Section';
+import { Suspense } from 'react';
+import { notFound } from 'next/navigation';
 import BoxContainer from '@/components/BoxContainer';
-import TimeContest from './_components/TimeContest';
+import Page from '@/components/Page';
+import RegressiveTimer from '@/components/RegressiveTime/RegressiveTimer';
+import Section from '@/components/Section';
+import { requireStudentSession } from '@/lib/auth';
+import getContestStatus from '@/lib/get-content-status';
+import { getContestBySlug } from '@/services/contest/contest.service';
+import { listTeamQuestionsWithSolvedState } from '@/services/question/question.service';
+import { getContestScoreboard } from '@/services/scoreboard/scoreboard.service';
 import ContainerQuestions from './_components/ContainerQuestions';
 import ContainerScoreboard from './_components/ContainerScoreboard';
-import { getServerSession } from 'next-auth/next';
-import { Session } from 'next-auth';
-import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import GreetingUser from './_components/GreetingUser';
-import { notFound } from 'next/navigation';
-import prisma from '@/lib/prisma';
-import getContestStatus from '@/lib/get-content-status';
-import RegressiveTimer from '@/components/RegressiveTime/RegressiveTimer';
+import TimeContest from './_components/TimeContest';
 
-export default async function ContestPage({
-    params
-}:{
-    params: Promise<{ slug_contest: string }>
+function TeamContestSkeleton() {
+  return (
+    <>
+      <Section>
+        <BoxContainer className='h-24 rounded-3xl animate-pulse bg-white/80'>
+          <span className='sr-only'>Carregando competição...</span>
+        </BoxContainer>
+      </Section>
+      <Section className='flex gap-3 flex-row max-[1170px]:flex-col'>
+        <div className='min-w-9/12'>
+          <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
+            <span className='sr-only'>Carregando questões...</span>
+          </BoxContainer>
+        </div>
+        <div className='w-full'>
+          <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
+            <span className='sr-only'>Carregando placar...</span>
+          </BoxContainer>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+async function TeamQuestionsLoader({
+  contestId,
+  userId,
+}: {
+  contestId: string;
+  userId: string;
 }) {
-    const { slug_contest: slugContest } =  await params;
+  const questions = await listTeamQuestionsWithSolvedState(userId, contestId);
+  return (
+    <ContainerQuestions contestId={contestId} initialQuestions={questions} />
+  );
+}
 
-    let contest;
-    try {
-        contest = await prisma.contest.findUnique({
-            where: { slug: slugContest },
-            select: { 
-                id: true,
-                name: true,
-                startTime: true,
-                endTime: true
-             }
-        });
-    } catch (err) {
-        throw new Error(`Erro ao buscar contest: ${err}`);
-    }
+async function TeamScoreboardLoader({
+  contestId,
+  slug,
+}: {
+  contestId: string;
+  slug: string;
+}) {
+  const { scoreboard } = await getContestScoreboard(contestId);
+  return (
+    <ContainerScoreboard
+      contestId={contestId}
+      slug={slug}
+      initialScoreboard={scoreboard}
+    />
+  );
+}
 
-    if (!contest) {
-        notFound();
-    }
+async function TeamContestContent({
+  params,
+}: {
+  params: Promise<{ slug_contest: string }>;
+}) {
+  const { slug_contest: slugContest } = await params;
+  const session = await requireStudentSession(slugContest);
 
-    const session: Session | null = await getServerSession(authOptions);
+  const contest = await getContestBySlug(slugContest);
+  if (!contest) {
+    notFound();
+  }
 
-    // Pega apenas o primeiro nome para a saudação
-    const fullName = session?.user?.name ?? '';
-    const firstName = fullName.split(/\s+/)[0] ?? '';
+  const fullName = session.user.name ?? '';
+  const firstName = fullName.split(/\s+/)[0] ?? '';
 
-    const status = getContestStatus(
-        contest.startTime,
-        contest.endTime
-    );
+  const status = getContestStatus(contest.startTime, contest.endTime);
 
-    if (status === 'BEFORE') {
-        return (
-            <RegressiveTimer
-                startDate={contest.startTime}
-            />
-        );
-    }
+  if (status === 'BEFORE') {
+    return <RegressiveTimer startDate={contest.startTime} />;
+  }
 
-    if (status === 'FINISHED') {
-        return (
-            <Page>
-                <Section className='h-[80vh] flex justify-center items-center'>
-                    <h1 className='font-bold text-muted-foreground text-3xl'>
-                        Competição Finalizada
-                    </h1>
-                </Section>
-            </Page>
-        );
-    }
-
+  if (status === 'FINISHED') {
     return (
-        <Page className='gap-3'>
-            <Section>
-                <BoxContainer className='flex max-[1170px]:flex-col justify-between items-center max-[1170px]:gap-4 max-[1170px]:text-center rounded-3xl'>
-                    <GreetingUser firstName={firstName} contestName={contest?.name} />
-                    <TimeContest startTime={contest?.startTime} endTime={contest?.endTime} />
-                </BoxContainer>
-            </Section>
-            <Section className='flex gap-3 flex-row max-[1170px]:flex-col'>
-                <div className='min-w-9/12'>
-                    <ContainerQuestions contestId={contest?.id} />
-                </div>
-                <div className='w-full'>
-                    <ContainerScoreboard contestId={contest?.id} slug={slugContest} />   
-                </div>
-            </Section>
-        </Page>
+      <Section className='h-[80vh] flex justify-center items-center'>
+        <h1 className='font-bold text-muted-foreground text-3xl'>
+          Competição Finalizada
+        </h1>
+      </Section>
     );
+  }
+
+  return (
+    <>
+      <Section>
+        <BoxContainer className='flex max-[1170px]:flex-col justify-between items-center max-[1170px]:gap-4 max-[1170px]:text-center rounded-3xl'>
+          <GreetingUser firstName={firstName} contestName={contest.name} />
+          <TimeContest
+            startTime={contest.startTime}
+            endTime={contest.endTime}
+          />
+        </BoxContainer>
+      </Section>
+      <Section className='flex gap-3 flex-row max-[1170px]:flex-col'>
+        <div className='min-w-9/12'>
+          <Suspense
+            fallback={
+              <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
+                <span className='sr-only'>Carregando questões...</span>
+              </BoxContainer>
+            }
+          >
+            <TeamQuestionsLoader
+              contestId={contest.id}
+              userId={session.user.id}
+            />
+          </Suspense>
+        </div>
+        <div className='w-full'>
+          <Suspense
+            fallback={
+              <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
+                <span className='sr-only'>Carregando placar...</span>
+              </BoxContainer>
+            }
+          >
+            <TeamScoreboardLoader
+              contestId={contest.id}
+              slug={slugContest}
+            />
+          </Suspense>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+export default function ContestPage({
+  params,
+}: {
+  params: Promise<{ slug_contest: string }>;
+}) {
+  return (
+    <Page className='gap-3'>
+      <Suspense fallback={<TeamContestSkeleton />}>
+        <TeamContestContent params={params} />
+      </Suspense>
+    </Page>
+  );
 }

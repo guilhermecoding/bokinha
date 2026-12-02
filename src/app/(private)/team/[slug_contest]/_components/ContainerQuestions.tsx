@@ -1,29 +1,49 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import BoxContainer from '@/components/BoxContainer';
+import { useAction } from 'next-safe-action/hooks';
+import type { TeamQuestionDTO } from '@/services/question/question.type';
+import { getTeamQuestionsAction } from '../action';
 import CardQuestion from './CardQuestion';
-import axios from 'axios';
-import { useQuery } from '@tanstack/react-query';
-import { Question } from '../../../../../../generated/prisma/client';
 
-export default function ContainerQuestions({ 
-  contestId 
-}: { 
-  contestId?: string | null 
+export default function ContainerQuestions({
+  contestId,
+  initialQuestions,
+}: {
+  contestId: string;
+  initialQuestions: TeamQuestionDTO[];
 }) {
-  const { data, isLoading, isError } = useQuery<Question[]>({
-    queryKey: ['questions', contestId],
-    queryFn: async () => {
-      if (!contestId) return [];
-      const res = await axios.get(`/api/questions/${contestId}`);
-      // aceita duas formas de retorno da API: { questions: [...] } ou { contest: { questions: [...] } }
-      const questions = res.data?.questions ?? res.data?.contest?.questions ?? [];
-      return questions as Question[];
+  const [questions, setQuestions] =
+    useState<TeamQuestionDTO[]>(initialQuestions);
+
+  useEffect(() => {
+    setQuestions(initialQuestions);
+  }, [initialQuestions]);
+
+  const { execute } = useAction(getTeamQuestionsAction, {
+    onSuccess: ({ data }) => {
+      if (data?.questions) {
+        setQuestions(data.questions);
+      }
     },
-    enabled: !!contestId,
-    staleTime: 1000 * 30,
-    refetchInterval: 10000, // refaz a cada 10s
   });
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      execute({ contestId });
+    }, 10000);
+
+    return () => clearInterval(interval);
+  }, [contestId, execute]);
+
+  function handleSolved(questionId: string) {
+    setQuestions((current) =>
+      current.map((item) =>
+        item.id === questionId ? { ...item, done: true } : item
+      )
+    );
+  }
 
   return (
     <BoxContainer className='w-full h-full rounded-3xl space-y-3'>
@@ -31,19 +51,15 @@ export default function ContainerQuestions({
         <h1 className='text-muted-foreground text-lg'>Questões</h1>
       </div>
 
-      {!contestId ? (
-        <div className="p-4 text-muted-foreground">Competição não informada.</div>
-      ) : isLoading ? (
-        <div className="p-4 text-muted-foreground">Carregando questões...</div>
-      ) : isError ? (
-        <div className="p-4 text-destructive">Erro ao carregar questões.</div>
-      ) : !(data && data.length) ? (
-        <div className="p-4 text-muted-foreground">Nenhuma questão encontrada.</div>
+      {questions.length === 0 ? (
+        <div className='p-4 text-muted-foreground'>
+          Nenhuma questão encontrada.
+        </div>
       ) : (
         <div className='grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3'>
-          {data.map((q) => (
+          {questions.map((q) => (
             <div key={q.id}>
-              <CardQuestion question={q} />
+              <CardQuestion question={q} onSolved={handleSolved} />
             </div>
           ))}
         </div>

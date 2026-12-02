@@ -1,7 +1,6 @@
 'use client';
 
 import AuthProvider from './auth-provider';
-import { TanStackProvider } from './tanstack-provider';
 
 /**
  * Gerenciamento de providers globais da aplicação.
@@ -15,9 +14,7 @@ export default function Providers({
 }) {
     return (
         <AuthProvider>
-            <TanStackProvider>
-                {children}
-            </TanStackProvider>
+            {children}
         </AuthProvider>
     );
 }

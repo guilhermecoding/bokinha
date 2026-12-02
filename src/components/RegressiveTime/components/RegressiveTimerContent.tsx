@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ProgressBarTimerProps {
@@ -118,7 +118,7 @@ function ProgressBarTimer({
 }
 
 export interface RegressiveTimerContentProps {
-  startDate: Date; // Data de início da competição
+  startDate: Date | string; // Data de início da competição
   onTimeExpired: () => void;
 }
 
@@ -196,15 +196,19 @@ function ElementTimer({
 }
 
 export default function RegressiveTimerContent({ startDate, onTimeExpired }: RegressiveTimerContentProps) {
+  const targetDate = useMemo(
+    () => (startDate instanceof Date ? startDate : new Date(startDate)),
+    [startDate]
+  );
   const [isHydrated] = useState(true);
-  const [timeLeft, setTimeLeft] = useState<TimeLeft | null>(() => calculateTimeLeft(startDate));
+  const [timeLeft, setTimeLeft] = useState<TimeLeft | null>(() => calculateTimeLeft(targetDate));
 
   useEffect(() => {
-    const initialTime = calculateTimeLeft(startDate);
+    const initialTime = calculateTimeLeft(targetDate);
     if (!initialTime) {
       onTimeExpired();
     }
-  }, [startDate, onTimeExpired]);
+  }, [targetDate, onTimeExpired]);
 
   useEffect(() => {
     if (!timeLeft || !isHydrated) {
@@ -212,7 +216,7 @@ export default function RegressiveTimerContent({ startDate, onTimeExpired }: Reg
     }
 
     const timer = setInterval(() => {
-      const newTimeLeft = calculateTimeLeft(startDate);
+      const newTimeLeft = calculateTimeLeft(targetDate);
       setTimeLeft(newTimeLeft);
 
       if (!newTimeLeft) {
@@ -222,7 +226,7 @@ export default function RegressiveTimerContent({ startDate, onTimeExpired }: Reg
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [startDate, timeLeft, onTimeExpired, isHydrated]);
+  }, [targetDate, timeLeft, onTimeExpired, isHydrated]);
 
   // Não renderiza enquanto não está hidratado
   if (!isHydrated) {

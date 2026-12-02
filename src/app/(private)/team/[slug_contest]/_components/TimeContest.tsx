@@ -6,8 +6,8 @@ export default function TimeContest({
     startTime,
     endTime
 }: {
-    startTime?: Date;
-    endTime?: Date;
+    startTime?: Date | string;
+    endTime?: Date | string;
 }) {
   // não inicializar com `new Date()` para evitar mismatch — começa como null no server e no client
   const [now, setNow] = useState<Date | null>(null);
@@ -22,7 +22,7 @@ export default function TimeContest({
     };
   }, []);
 
-  function toDate(d?: Date) {
+  function toDate(d?: Date | string) {
     if (!d) return null;
     return d instanceof Date ? d : new Date(d);
   }
