@@ -43,6 +43,11 @@ export async function getFreshContestScoreboard(
             title: true,
           },
         },
+        balloonTask: {
+          select: {
+            delivered: true,
+          },
+        },
       },
     }),
   ]);
@@ -76,6 +81,7 @@ export async function getFreshContestScoreboard(
       balloonColor: item.question?.balloonColor ?? null,
       order: item.question?.order ?? null,
       title: item.question?.title ?? null,
+      balloonDelivered: Boolean(item.balloonTask?.delivered),
     });
 
     if (current.lastSolvedAtMs === null || solvedAtMs > current.lastSolvedAtMs) {
@@ -118,7 +124,10 @@ export async function getContestScoreboard(
 ): Promise<ContestScoreboardDTO> {
   'use cache';
   cacheLife('minutes');
-  cacheTag(CACHE_TAGS.contestScoreboard(contestId));
+  cacheTag(
+    CACHE_TAGS.contestScoreboard(contestId),
+    CACHE_TAGS.contestTasks(contestId)
+  );
 
   return getFreshContestScoreboard(contestId);
 }
@@ -145,6 +154,7 @@ export function computeScoreboardVersion(
           id: s.id,
           questionId: s.questionId,
           balloonColor: s.balloonColor,
+          balloonDelivered: s.balloonDelivered,
         }))
         .sort((a, b) => a.questionId.localeCompare(b.questionId)),
     })),
@@ -181,15 +191,25 @@ export async function getFreshScoreboardSnapshot(
 export async function getScoreboardLightweightFingerprint(
   contestId: string
 ): Promise<string> {
-  const [questionCount, studentCount, solvedAgg] = await Promise.all([
-    prisma.question.count({ where: { contestId } }),
-    prisma.user.count({ where: { contestId, role: 'STUDENT' } }),
-    prisma.solvedQuestion.aggregate({
-      where: { question: { contestId } },
-      _count: { _all: true },
-      _max: { solvedAt: true },
-    }),
-  ]);
+  const rows = await prisma.$queryRaw<
+    Array<{
+      question_count: number;
+      student_count: number;
+      max_student_updated_at: Date | null;
+      solved_count: number;
+      max_solved_at: Date | null;
+      delivered_count: number;
+    }>
+  >`
+    SELECT
+      (SELECT COUNT(*)::int FROM "questions" WHERE "contest_id" = ${contestId}) AS "question_count",
+      (SELECT COUNT(*)::int FROM "users" WHERE "contest_id" = ${contestId} AND "role"::text = 'STUDENT') AS "student_count",
+      (SELECT MAX("updated_at") FROM "users" WHERE "contest_id" = ${contestId} AND "role"::text = 'STUDENT') AS "max_student_updated_at",
+      (SELECT COUNT(*)::int FROM "solved_questions" sq INNER JOIN "questions" q ON q."id" = sq."question_id" WHERE q."contest_id" = ${contestId}) AS "solved_count",
+      (SELECT MAX(sq."solved_at") FROM "solved_questions" sq INNER JOIN "questions" q ON q."id" = sq."question_id" WHERE q."contest_id" = ${contestId}) AS "max_solved_at",
+      (SELECT COUNT(*)::int FROM "balloon_tasks" WHERE "contest_id" = ${contestId} AND "delivered" = true) AS "delivered_count"
+  `;
 
-  return `${questionCount}:${studentCount}:${solvedAgg._count._all}:${solvedAgg._max.solvedAt?.getTime() ?? 0}`;
+  const row = rows[0];
+  return `${row?.question_count ?? 0}:${row?.student_count ?? 0}:${row?.max_student_updated_at?.getTime() ?? 0}:${row?.solved_count ?? 0}:${row?.max_solved_at?.getTime() ?? 0}:${row?.delivered_count ?? 0}`;
 }

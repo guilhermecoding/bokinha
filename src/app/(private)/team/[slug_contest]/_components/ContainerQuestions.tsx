@@ -31,7 +31,9 @@ export default function ContainerQuestions({
 
   useEffect(() => {
     const interval = setInterval(() => {
-      execute({ contestId });
+      if (!document.hidden) {
+        execute({ contestId });
+      }
     }, 10000);
 
     return () => clearInterval(interval);

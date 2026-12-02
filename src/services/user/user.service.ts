@@ -4,6 +4,7 @@ import { Prisma } from '../../../generated/prisma/client';
 import { CACHE_TAGS } from '@/lib/cache-tags';
 import {
   ConflictError,
+  ForbiddenError,
   InvalidCredentialsError,
   NotFoundError,
 } from '@/lib/errors';
@@ -17,6 +18,8 @@ import type {
   LoginAccountOptionDTO,
   ResolveLoginAccountsResult,
   StudentDTO,
+  StudentSolvedQuestionDTO,
+  UpdateStudentServiceInput,
   UserContestMembershipDTO,
 } from './user.type';
 
@@ -232,12 +235,53 @@ export async function authenticateUser(
   };
 }
 
+type RawStudentSolvedQuestion = {
+  id: string;
+  questionId: string;
+  solvedAt: Date;
+  question: {
+    title: string;
+    order: number;
+    balloonColor: string;
+  };
+  balloonTask: {
+    delivered: boolean;
+  } | null;
+};
+
+function mapSolvedQuestions(
+  solvedQuestions: RawStudentSolvedQuestion[]
+): StudentSolvedQuestionDTO[] {
+  return solvedQuestions
+    .slice()
+    .sort((a, b) => {
+      const orderDiff = a.question.order - b.question.order;
+      if (orderDiff !== 0) {
+        return orderDiff;
+      }
+      return a.solvedAt.getTime() - b.solvedAt.getTime();
+    })
+    .map((item) => ({
+      solvedQuestionId: item.id,
+      questionId: item.questionId,
+      questionTitle: item.question.title,
+      questionOrder: item.question.order,
+      balloonColor: item.question.balloonColor,
+      solvedAt: item.solvedAt.toISOString(),
+      balloonDelivered: Boolean(item.balloonTask?.delivered),
+    }));
+}
+
 export async function listStudentsByContest(
   contestId: string
 ): Promise<StudentDTO[]> {
   'use cache';
   cacheLife('minutes');
-  cacheTag(CACHE_TAGS.contestStudents(contestId));
+  cacheTag(
+    CACHE_TAGS.contestStudents(contestId),
+    CACHE_TAGS.contestScoreboard(contestId),
+    CACHE_TAGS.contestTasks(contestId)
+  );
 
   const students = await prisma.user.findMany({
     where: {
@@ -252,6 +296,27 @@ export async function listStudentsByContest(
       age: true,
       createdAt: true,
       updatedAt: true,
+      solvedQuestions: {
+        where: { question: { contestId } },
+        orderBy: [{ question: { order: 'asc' } }, { solvedAt: 'asc' }],
+        select: {
+          id: true,
+          questionId: true,
+          solvedAt: true,
+          question: {
+            select: {
+              title: true,
+              order: true,
+              balloonColor: true,
+            },
+          },
+          balloonTask: {
+            select: {
+              delivered: true,
+            },
+          },
+        },
+      },
     },
     orderBy: [{ name: 'asc' }, { email: 'asc' }],
   });
@@ -270,6 +335,7 @@ export async function listStudentsByContest(
     age: student.age,
     createdAt: student.createdAt.toISOString(),
     updatedAt: student.updatedAt.toISOString(),
+    solvedQuestions: mapSolvedQuestions(student.solvedQuestions),
   }));
 }
 
@@ -347,6 +413,7 @@ export async function createStudent(
       age: user.age,
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
+      solvedQuestions: [],
     };
   } catch (err: unknown) {
     if (isEmailConflictPrismaError(err)) {
@@ -356,6 +423,116 @@ export async function createStudent(
           : 'Email já cadastrado',
         'email'
       );
+    }
+    throw err;
+  }
+}
+
+export async function updateStudent(
+  input: UpdateStudentServiceInput
+): Promise<StudentDTO> {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const schoolClass = input.schoolClass?.trim() || null;
+  const age = input.age ?? null;
+
+  const existing = await prisma.user.findUnique({
+    where: { id: input.studentId },
+    select: {
+      id: true,
+      role: true,
+      contestId: true,
+    },
+  });
+
+  if (!existing || existing.role !== 'STUDENT') {
+    throw new NotFoundError('Estudante não encontrado');
+  }
+
+  if (existing.contestId !== input.contestId) {
+    throw new ForbiddenError('Estudante não pertence a esta competição');
+  }
+
+  const duplicate = await prisma.user.findFirst({
+    where: {
+      email,
+      contestId: existing.contestId,
+      NOT: { id: existing.id },
+    },
+    select: { id: true },
+  });
+
+  if (duplicate) {
+    throw new ConflictError('Email já cadastrado nesta competição', 'email');
+  }
+
+  const hasNewPassword = Boolean(input.password && input.password.length > 0);
+  const hashedPassword =
+    hasNewPassword && input.password
+      ? await bcrypt.hash(input.password, 10)
+      : undefined;
+
+  try {
+    const updated = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        name,
+        email,
+        ...(hashedPassword ? { password: hashedPassword } : {}),
+        schoolClass,
+        age,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        schoolClass: true,
+        age: true,
+        createdAt: true,
+        updatedAt: true,
+        solvedQuestions: {
+          where: { question: { contestId: input.contestId } },
+          orderBy: [{ question: { order: 'asc' } }, { solvedAt: 'asc' }],
+          select: {
+            id: true,
+            questionId: true,
+            solvedAt: true,
+            question: {
+              select: {
+                title: true,
+                order: true,
+                balloonColor: true,
+              },
+            },
+            balloonTask: {
+              select: {
+                delivered: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    log(APP_NAME, 'INFO', 'Estudante atualizado com sucesso', {
+      userId: updated.id,
+      contestId: input.contestId,
+      passwordChanged: hasNewPassword,
+    });
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      email: updated.email,
+      schoolClass: updated.schoolClass,
+      age: updated.age,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+      solvedQuestions: mapSolvedQuestions(updated.solvedQuestions),
+    };
+  } catch (err: unknown) {
+    if (isEmailConflictPrismaError(err)) {
+      throw new ConflictError('Email já cadastrado nesta competição', 'email');
     }
     throw err;
   }

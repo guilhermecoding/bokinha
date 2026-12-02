@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
@@ -13,6 +13,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import Balloon from '@/components/Balloon';
+import DialogUndoSolvedQuestion, {
+  type UndoSolvedQuestionTarget,
+} from '@/components/DialogUndoSolvedQuestion';
 import Section from '@/components/Section';
 import { useRankChanges } from '@/hooks/use-rank-changes';
 import {
@@ -82,6 +85,9 @@ export default function Scoreboard({
 }) {
   const router = useRouter();
   const currentSlugRef = useRef(initialContestSlug);
+  const [openUndo, setOpenUndo] = useState(false);
+  const [undoTarget, setUndoTarget] =
+    useState<UndoSolvedQuestionTarget | null>(null);
 
   useEffect(() => {
     currentSlugRef.current = initialContestSlug;
@@ -107,6 +113,7 @@ export default function Scoreboard({
     schedule,
     connectionStatus,
     lastUpdate,
+    applyLocalUnsolve,
   } = useScoreboardStream({
     contestId,
     initialQuestions,
@@ -143,7 +150,7 @@ export default function Scoreboard({
         <MotionConfig reducedMotion='user'>
           <Table className='bg-white border border-gray-400 text-lg border-separate border-spacing-0'>
         <TableCaption>
-          <span className='inline-flex items-center gap-3'>
+          <span className='inline-flex flex-wrap items-center justify-center gap-3'>
             <span className='inline-flex items-center gap-1.5 font-medium'>
               <span
                 className={`inline-block h-2 w-2 rounded-full ${badge.dotClass}`}
@@ -151,6 +158,9 @@ export default function Scoreboard({
               {badge.label}
             </span>
             <span>• Última atualização: {lastUpdate ?? '—'}</span>
+            {role === 'ADMIN' && (
+              <span>• Clique em um balão para desfazer confirmação</span>
+            )}
           </span>
         </TableCaption>
 
@@ -243,21 +253,49 @@ export default function Scoreboard({
                       <TableCell key={q.id} className='text-center'>
                         <AnimatePresence initial={false}>
                           {solved ? (
-                            <motion.div
-                              key={solved.id}
-                              initial={{ scale: 0.3, opacity: 0 }}
-                              animate={{ scale: 1, opacity: 1 }}
-                              transition={{
-                                type: 'spring',
-                                stiffness: 420,
-                                damping: 24,
-                              }}
-                              className='w-full flex justify-center'
-                            >
-                              <Balloon
-                                color={solved.balloonColor ?? undefined}
-                              />
-                            </motion.div>
+                              <motion.div
+                                key={solved.id}
+                                initial={{ scale: 0.3, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 420,
+                                  damping: 24,
+                                }}
+                                className='w-full flex justify-center'
+                              >
+                                {role === 'ADMIN' ? (
+                                  <button
+                                    type='button'
+                                    title='Clique para desfazer confirmação'
+                                    aria-label={`Desfazer confirmação da questão ${q.order ?? ''} de ${entry.user.name}`}
+                                    onClick={() => {
+                                      setUndoTarget({
+                                        solvedQuestionId: solved.id,
+                                        studentName: entry.user.name,
+                                        questionOrder:
+                                          solved.order ?? q.order ?? null,
+                                        questionTitle:
+                                          solved.title ?? q.title ?? null,
+                                        balloonColor:
+                                          solved.balloonColor ?? q.balloonColor,
+                                        balloonDelivered:
+                                          solved.balloonDelivered,
+                                      });
+                                      setOpenUndo(true);
+                                    }}
+                                    className='inline-flex items-center justify-center rounded-full p-1 transition-transform hover:scale-110 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer'
+                                  >
+                                    <Balloon
+                                      color={solved.balloonColor ?? undefined}
+                                    />
+                                  </button>
+                                ) : (
+                                  <Balloon
+                                    color={solved.balloonColor ?? undefined}
+                                  />
+                                )}
+                              </motion.div>
                           ) : (
                             <span>-</span>
                           )}
@@ -273,6 +311,16 @@ export default function Scoreboard({
       </Table>
         </MotionConfig>
       </Section>
+
+      {role === 'ADMIN' && (
+        <DialogUndoSolvedQuestion
+          open={openUndo}
+          setOpen={setOpenUndo}
+          contestId={contestId}
+          target={undoTarget}
+          onUndone={applyLocalUnsolve}
+        />
+      )}
     </>
   );
 }

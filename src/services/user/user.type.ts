@@ -24,6 +24,16 @@ export type ResolveLoginAccountsResult =
   | { status: 'authenticated'; option: LoginAccountOptionDTO }
   | { status: 'multiple'; options: LoginAccountOptionDTO[] };
 
+export type StudentSolvedQuestionDTO = {
+  solvedQuestionId: string;
+  questionId: string;
+  questionTitle: string;
+  questionOrder: number;
+  balloonColor: string;
+  solvedAt: string;
+  balloonDelivered: boolean;
+};
+
 export type StudentDTO = {
   id: string;
   name: string;
@@ -32,6 +42,7 @@ export type StudentDTO = {
   age: number | null;
   createdAt: string;
   updatedAt: string;
+  solvedQuestions: StudentSolvedQuestionDTO[];
 };
 
 export type CreateStudentServiceInput = {
@@ -41,6 +52,16 @@ export type CreateStudentServiceInput = {
   schoolClass?: string | null;
   age?: number | null;
   contestId?: string | null;
+};
+
+export type UpdateStudentServiceInput = {
+  studentId: string;
+  contestId: string;
+  name: string;
+  email: string;
+  password?: string;
+  schoolClass?: string | null;
+  age?: number | null;
 };
 
 export type DeleteStudentResult = {
