@@ -35,7 +35,8 @@ export type ScoreboardEventReason =
   | 'question_solved'
   | 'questions_changed'
   | 'students_changed'
-  | 'contest_updated';
+  | 'contest_updated'
+  | 'tasks_changed';
 
 export type ScoreboardEventPayload = {
   eventId: string;

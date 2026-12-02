@@ -232,17 +232,57 @@ export async function solveQuestionWithAdminPassword(
     );
   }
 
-  const alreadySolved = await prisma.solvedQuestion.findUnique({
-    where: {
-      userId_questionId: {
+  const txResult = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${question.contestId}))`;
+
+    const alreadySolved = await tx.solvedQuestion.findUnique({
+      where: {
+        userId_questionId: {
+          userId: user.id,
+          questionId: question.id,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (alreadySolved) {
+      return { alreadySolved: true };
+    }
+
+    const solved = await tx.solvedQuestion.create({
+      data: {
         userId: user.id,
         questionId: question.id,
+        solvedAt: new Date(),
       },
-    },
-    select: { id: true },
+      select: {
+        id: true,
+        solvedAt: true,
+      },
+    });
+
+    const lastTask = await tx.balloonTask.findFirst({
+      where: { contestId: question.contestId },
+      orderBy: { sequenceNumber: 'desc' },
+      select: { sequenceNumber: true },
+    });
+
+    const nextSequence = (lastTask?.sequenceNumber ?? 0) + 1;
+
+    await tx.balloonTask.create({
+      data: {
+        sequenceNumber: nextSequence,
+        contestId: question.contestId,
+        solvedQuestionId: solved.id,
+        delivered: false,
+        createdAt: solved.solvedAt,
+      },
+    });
+
+    return { alreadySolved: false };
   });
 
-  if (alreadySolved) {
+  if (txResult.alreadySolved) {
     return {
       solved: true,
       alreadySolved: true,
@@ -250,14 +290,6 @@ export async function solveQuestionWithAdminPassword(
       contestId: question.contestId,
     };
   }
-
-  await prisma.solvedQuestion.create({
-    data: {
-      userId: user.id,
-      questionId: question.id,
-      solvedAt: new Date(),
-    },
-  });
 
   log(APP_NAME, 'INFO', 'Questão marcada como resolvida com sucesso', {
     userId: user.id,

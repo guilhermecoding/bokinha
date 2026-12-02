@@ -68,6 +68,7 @@ export const deleteQuestionAction = adminActionClient
 
     updateTag(CACHE_TAGS.contestQuestions(deleted.contestId));
     updateTag(CACHE_TAGS.contestScoreboard(deleted.contestId));
+    updateTag(CACHE_TAGS.contestTasks(deleted.contestId));
     await publishScoreboardEvent({
       contestId: deleted.contestId,
       reason: 'questions_changed',
@@ -110,6 +111,7 @@ export const deleteStudentAction = adminActionClient
 
     updateTag(CACHE_TAGS.contestStudents(targetContestId));
     updateTag(CACHE_TAGS.contestScoreboard(targetContestId));
+    updateTag(CACHE_TAGS.contestTasks(targetContestId));
     await publishScoreboardEvent({
       contestId: targetContestId,
       reason: 'students_changed',

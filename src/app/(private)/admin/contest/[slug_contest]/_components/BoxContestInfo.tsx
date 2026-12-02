@@ -4,6 +4,7 @@ import BoxContainer from '@/components/BoxContainer';
 import { Button } from '@/components/ui/button';
 import {
   IconBalloonFilled,
+  IconChecklist,
   IconEdit,
   IconExternalLink,
 } from '@tabler/icons-react';
@@ -167,7 +168,7 @@ export default function BoxContestInfo({
           <strong>Última atualização:</strong>{' '}
           {formatContestDate(contest.updatedAt)}
         </div>
-        <div>
+        <div className='flex flex-wrap items-center gap-4 pt-1'>
           <Link
             className='flex items-center gap-1 text-blue-500 hover:text-blue-700'
             href={`/admin/contest/${contest.slug}/score`}
@@ -175,6 +176,12 @@ export default function BoxContestInfo({
             rel='noopener noreferrer'
           >
             <IconExternalLink className='w-5 h-5' /> Conferir Placar
+          </Link>
+          <Link
+            className='flex items-center gap-1 text-blue-500 hover:text-blue-700'
+            href={`/admin/contest/${contest.slug}/tasks`}
+          >
+            <IconChecklist className='w-5 h-5' /> Histórico de Tarefas
           </Link>
         </div>
       </div>

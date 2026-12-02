@@ -34,6 +34,7 @@ export const solveQuestionAction = studentActionClient
         CACHE_TAGS.userSolvedQuestions(ctx.user.id, result.contestId)
       );
       updateTag(CACHE_TAGS.contestScoreboard(result.contestId));
+      updateTag(CACHE_TAGS.contestTasks(result.contestId));
 
       if (!result.alreadySolved) {
         await publishScoreboardEvent({
