@@ -3,9 +3,15 @@
 import { updateTag } from 'next/cache';
 import { returnValidationErrors } from 'next-safe-action';
 import { CACHE_TAGS } from '@/lib/cache-tags';
-import { ForbiddenError, InvalidCredentialsError } from '@/lib/errors';
+import {
+  ForbiddenError,
+  InvalidCredentialsError,
+  NotFoundError,
+} from '@/lib/errors';
+import getContestStatus from '@/lib/get-content-status';
 import { studentActionClient } from '@/lib/safe-action';
 import { publishScoreboardEvent } from '@/lib/scoreboard-events';
+import { getFreshContestSchedule } from '@/services/contest/contest.service';
 import {
   listTeamQuestionsWithSolvedState,
   solveQuestionWithAdminPassword,
@@ -57,6 +63,15 @@ export const getTeamQuestionsAction = studentActionClient
     const membership = await getUserContestMembership(ctx.user.id);
     if (!membership || membership.contestId !== parsedInput.contestId) {
       throw new ForbiddenError('Usuário não participa desta competição');
+    }
+
+    const schedule = await getFreshContestSchedule(parsedInput.contestId);
+    if (!schedule) {
+      throw new NotFoundError('Competição não encontrada');
+    }
+
+    if (getContestStatus(schedule.startTime, schedule.endTime) === 'BEFORE') {
+      throw new ForbiddenError('A competição ainda não começou');
     }
 
     const questions = await listTeamQuestionsWithSolvedState(

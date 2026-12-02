@@ -34,7 +34,8 @@ export type ContestScoreboardDTO = {
 export type ScoreboardEventReason =
   | 'question_solved'
   | 'questions_changed'
-  | 'students_changed';
+  | 'students_changed'
+  | 'contest_updated';
 
 export type ScoreboardEventPayload = {
   eventId: string;

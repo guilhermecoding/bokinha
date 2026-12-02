@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { cacheLife, cacheTag } from 'next/cache';
 import { CACHE_TAGS } from '@/lib/cache-tags';
@@ -7,6 +8,8 @@ import prisma from '@/lib/prisma';
 import slugify from '@/lib/slugify';
 import type {
   ContestDetailDTO,
+  ContestScheduleDTO,
+  ContestScheduleSnapshotDTO,
   ContestSummaryDTO,
   CreateContestServiceInput,
   DeleteContestResult,
@@ -322,4 +325,77 @@ export async function verifyContestAdminPassword(
   }
 
   return bcrypt.compare(plainPassword, contest.adminPassword);
+}
+
+export function computeContestScheduleVersion(
+  schedule: Pick<ContestScheduleDTO, 'name' | 'slug' | 'startTime' | 'endTime'>
+): string {
+  const canonical = {
+    name: schedule.name,
+    slug: schedule.slug,
+    startTime: schedule.startTime,
+    endTime: schedule.endTime,
+  };
+
+  return createHash('sha256')
+    .update(JSON.stringify(canonical))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+export async function getFreshContestSchedule(
+  contestId: string
+): Promise<ContestScheduleSnapshotDTO | null> {
+  const contest = await prisma.contest.findUnique({
+    where: { id: contestId },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      startTime: true,
+      endTime: true,
+    },
+  });
+
+  if (!contest) {
+    return null;
+  }
+
+  const startTime = contest.startTime.toISOString();
+  const endTime = contest.endTime.toISOString();
+
+  return {
+    id: contest.id,
+    name: contest.name,
+    slug: contest.slug,
+    startTime,
+    endTime,
+    scheduleVersion: computeContestScheduleVersion({
+      name: contest.name,
+      slug: contest.slug,
+      startTime,
+      endTime,
+    }),
+    serverNow: new Date().toISOString(),
+  };
+}
+
+export async function getContestScheduleLightweightFingerprint(
+  contestId: string
+): Promise<string | null> {
+  const contest = await prisma.contest.findUnique({
+    where: { id: contestId },
+    select: {
+      updatedAt: true,
+      startTime: true,
+      endTime: true,
+      slug: true,
+    },
+  });
+
+  if (!contest) {
+    return null;
+  }
+
+  return `${contest.updatedAt.getTime()}:${contest.startTime.getTime()}:${contest.endTime.getTime()}:${contest.slug}`;
 }

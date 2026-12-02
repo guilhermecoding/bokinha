@@ -1,12 +1,14 @@
 import { Suspense } from 'react';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import BoxContainer from '@/components/BoxContainer';
 import Page from '@/components/Page';
-import RegressiveTimer from '@/components/RegressiveTime/RegressiveTimer';
 import Section from '@/components/Section';
 import { requireStudentSession } from '@/lib/auth';
 import getContestStatus from '@/lib/get-content-status';
-import { getContestBySlug } from '@/services/contest/contest.service';
+import {
+  computeContestScheduleVersion,
+  getContestBySlug,
+} from '@/services/contest/contest.service';
 import {
   listQuestionsByContest,
   listTeamQuestionsWithSolvedState,
@@ -15,10 +17,10 @@ import {
   computeScoreboardVersion,
   getContestScoreboard,
 } from '@/services/scoreboard/scoreboard.service';
+import { getUserContestMembership } from '@/services/user/user.service';
 import ContainerQuestions from './_components/ContainerQuestions';
 import ContainerScoreboard from './_components/ContainerScoreboard';
-import GreetingUser from './_components/GreetingUser';
-import TimeContest from './_components/TimeContest';
+import TeamContestLiveShell from './_components/TeamContestLiveShell';
 
 function TeamContestSkeleton() {
   return (
@@ -90,41 +92,41 @@ async function TeamContestContent({
 
   const contest = await getContestBySlug(slugContest);
   if (!contest) {
+    const membership = await getUserContestMembership(session.user.id);
+    if (membership?.contestSlug && membership.contestSlug !== slugContest) {
+      redirect(`/team/${membership.contestSlug}`);
+    }
     notFound();
   }
 
   const fullName = session.user.name ?? '';
   const firstName = fullName.split(/\s+/)[0] ?? '';
 
-  const status = getContestStatus(contest.startTime, contest.endTime);
-
-  if (status === 'BEFORE') {
-    return <RegressiveTimer startDate={contest.startTime} />;
-  }
-
-  if (status === 'FINISHED') {
-    return (
-      <Section className='h-[80vh] flex justify-center items-center'>
-        <h1 className='font-bold text-muted-foreground text-3xl'>
-          Competição Finalizada
-        </h1>
-      </Section>
-    );
-  }
+  const serverNowDate = new Date();
+  const initialStatus = getContestStatus(
+    contest.startTime,
+    contest.endTime,
+    serverNowDate.getTime()
+  );
+  const initialScheduleVersion = computeContestScheduleVersion(contest);
+  const isRunningInitially = initialStatus === 'RUNNING';
 
   return (
-    <>
-      <Section>
-        <BoxContainer className='flex max-[1170px]:flex-col justify-between items-center max-[1170px]:gap-4 max-[1170px]:text-center rounded-3xl'>
-          <GreetingUser firstName={firstName} contestName={contest.name} />
-          <TimeContest
-            startTime={contest.startTime}
-            endTime={contest.endTime}
-          />
-        </BoxContainer>
-      </Section>
-      <Section className='flex gap-3 flex-row max-[1170px]:flex-col'>
-        <div className='min-w-9/12'>
+    <TeamContestLiveShell
+      contest={{
+        id: contest.id,
+        name: contest.name,
+        slug: contest.slug,
+        startTime: contest.startTime,
+        endTime: contest.endTime,
+      }}
+      firstName={firstName}
+      initialStatus={initialStatus}
+      initialServerNow={serverNowDate.toISOString()}
+      initialScheduleVersion={initialScheduleVersion}
+      hasRunningContent={isRunningInitially}
+      questionsSlot={
+        isRunningInitially ? (
           <Suspense
             fallback={
               <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
@@ -137,8 +139,10 @@ async function TeamContestContent({
               userId={session.user.id}
             />
           </Suspense>
-        </div>
-        <div className='w-full'>
+        ) : null
+      }
+      scoreboardSlot={
+        isRunningInitially ? (
           <Suspense
             fallback={
               <BoxContainer className='h-64 rounded-3xl animate-pulse bg-white/80'>
@@ -148,12 +152,12 @@ async function TeamContestContent({
           >
             <TeamScoreboardLoader
               contestId={contest.id}
-              slug={slugContest}
+              slug={contest.slug}
             />
           </Suspense>
-        </div>
-      </Section>
-    </>
+        ) : null
+      }
+    />
   );
 }
 

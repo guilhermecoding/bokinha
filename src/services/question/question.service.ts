@@ -5,6 +5,7 @@ import {
   InvalidCredentialsError,
   NotFoundError,
 } from '@/lib/errors';
+import getContestStatus from '@/lib/get-content-status';
 import log from '@/lib/log';
 import prisma from '@/lib/prisma';
 import { verifyContestAdminPassword } from '@/services/contest/contest.service';
@@ -183,7 +184,16 @@ export async function solveQuestionWithAdminPassword(
     }),
     prisma.question.findUnique({
       where: { id: input.questionId },
-      select: { id: true, contestId: true },
+      select: {
+        id: true,
+        contestId: true,
+        contest: {
+          select: {
+            startTime: true,
+            endTime: true,
+          },
+        },
+      },
     }),
   ]);
 
@@ -197,6 +207,17 @@ export async function solveQuestionWithAdminPassword(
 
   if (user.contestId !== question.contestId) {
     throw new ForbiddenError('Usuário não participa desta competição');
+  }
+
+  const contestStatus = getContestStatus(
+    question.contest.startTime,
+    question.contest.endTime
+  );
+  if (contestStatus === 'BEFORE') {
+    throw new ForbiddenError('A competição ainda não começou');
+  }
+  if (contestStatus === 'FINISHED') {
+    throw new ForbiddenError('A competição já foi finalizada');
   }
 
   const passwordValid = await verifyContestAdminPassword(

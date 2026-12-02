@@ -2,7 +2,10 @@ import { AuthOptions, getServerSession, Session } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { redirect } from 'next/navigation';
 import { Role } from '../../generated/prisma/enums';
-import { authenticateUser } from '@/services/user/user.service';
+import {
+  authenticateUser,
+  getUserContestMembership,
+} from '@/services/user/user.service';
 
 export const authOptions: AuthOptions = {
   providers: [
@@ -82,10 +85,20 @@ export async function requireStudentSession(
 
   if (
     expectedContestSlug &&
-    session.user.contestSlug &&
     session.user.contestSlug !== expectedContestSlug
   ) {
-    redirect(`/team/${session.user.contestSlug}`);
+    const membership = await getUserContestMembership(session.user.id);
+    if (membership?.contestSlug === expectedContestSlug) {
+      return session;
+    }
+
+    if (membership?.contestSlug) {
+      redirect(`/team/${membership.contestSlug}`);
+    }
+
+    if (session.user.contestSlug) {
+      redirect(`/team/${session.user.contestSlug}`);
+    }
   }
 
   return session;

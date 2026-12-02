@@ -1,6 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  ContestScheduleDTO,
+  ContestScheduleSnapshotDTO,
+} from '@/services/contest/contest.type';
 import type { QuestionDTO } from '@/services/question/question.type';
 import type {
   ScoreboardEntryDTO,
@@ -18,20 +22,43 @@ export function useScoreboardStream({
   initialQuestions,
   initialScoreboard,
   initialVersion,
+  mode = 'full',
+  initialSchedule = null,
+  initialScheduleVersion = '',
+  initialServerNow,
+  onScheduleChange,
 }: {
   contestId: string;
   initialQuestions: QuestionDTO[];
   initialScoreboard: ScoreboardEntryDTO[];
   initialVersion: string;
+  mode?: 'full' | 'schedule';
+  initialSchedule?: ContestScheduleDTO | null;
+  initialScheduleVersion?: string;
+  initialServerNow?: string;
+  onScheduleChange?: (schedule: ContestScheduleSnapshotDTO) => void;
 }) {
   const [questions, setQuestions] = useState<QuestionDTO[]>(initialQuestions);
   const [scoreboard, setScoreboard] =
     useState<ScoreboardEntryDTO[]>(initialScoreboard);
+  const [hasLiveScoreboard, setHasLiveScoreboard] = useState(false);
+  const [schedule, setSchedule] = useState<ContestScheduleDTO | null>(
+    initialSchedule
+  );
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [connectionStatus, setConnectionStatus] =
     useState<ScoreboardConnectionStatus>('connecting');
   const [lastUpdate, setLastUpdate] = useState<string | null>(null);
 
   const versionRef = useRef<string>(initialVersion);
+  const scheduleVersionRef = useRef<string>(initialScheduleVersion);
+  const onScheduleChangeRef = useRef<
+    ((schedule: ContestScheduleSnapshotDTO) => void) | undefined
+  >(onScheduleChange);
+
+  useEffect(() => {
+    onScheduleChangeRef.current = onScheduleChange;
+  }, [onScheduleChange]);
 
   useEffect(() => {
     setQuestions(initialQuestions);
@@ -42,21 +69,55 @@ export function useScoreboardStream({
   }, [initialScoreboard]);
 
   useEffect(() => {
-    versionRef.current = initialVersion;
+    setSchedule(initialSchedule);
+  }, [initialSchedule]);
+
+  useEffect(() => {
+    if (initialVersion) {
+      versionRef.current = initialVersion;
+    }
   }, [initialVersion]);
+
+  useEffect(() => {
+    if (initialScheduleVersion) {
+      scheduleVersionRef.current = initialScheduleVersion;
+    }
+  }, [initialScheduleVersion]);
+
+  const seedInitialScoreboardVersion = useCallback((version: string) => {
+    if (version && !versionRef.current) {
+      versionRef.current = version;
+    }
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
       setLastUpdate(new Date().toLocaleTimeString('pt-BR'));
+      if (initialServerNow) {
+        const parsedServerNow = Date.parse(initialServerNow);
+        if (Number.isFinite(parsedServerNow)) {
+          setClockOffsetMs(parsedServerNow - Date.now());
+        }
+      }
     }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [initialServerNow]);
 
   useEffect(() => {
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let attemptCount = 0;
     let disposed = false;
+
+    const calibrateClock = (serverNow?: string) => {
+      if (!serverNow) {
+        return;
+      }
+      const parsedServerNow = Date.parse(serverNow);
+      if (Number.isFinite(parsedServerNow)) {
+        setClockOffsetMs(parsedServerNow - Date.now());
+      }
+    };
 
     const clearReconnectTimer = () => {
       if (reconnectTimer) {
@@ -77,8 +138,7 @@ export function useScoreboardStream({
         return;
       }
 
-      const waitMs =
-        delayMs ?? Math.min(1500 * 2 ** attemptCount, 10_000);
+      const waitMs = delayMs ?? Math.min(1500 * 2 ** attemptCount, 10_000);
       attemptCount = Math.min(attemptCount + 1, 6);
 
       reconnectTimer = setTimeout(() => {
@@ -100,9 +160,13 @@ export function useScoreboardStream({
       clearReconnectTimer();
       closeSource();
 
-      const params = new URLSearchParams({
-        since: versionRef.current,
-      });
+      const params = new URLSearchParams({ mode });
+      if (mode === 'full' && versionRef.current) {
+        params.set('since', versionRef.current);
+      }
+      if (scheduleVersionRef.current) {
+        params.set('scheduleSince', scheduleVersionRef.current);
+      }
 
       const source = new EventSource(
         `/api/contests/${encodeURIComponent(contestId)}/scoreboard/stream?${params.toString()}`
@@ -117,6 +181,48 @@ export function useScoreboardStream({
         setConnectionStatus('live');
       };
 
+      source.addEventListener('sync', (event) => {
+        if (disposed || es !== source) {
+          return;
+        }
+
+        try {
+          const payload = JSON.parse((event as MessageEvent<string>).data) as {
+            serverNow?: string;
+          };
+          calibrateClock(payload.serverNow);
+          setConnectionStatus('live');
+        } catch {
+          // Ignora payload malformado sem derrubar o stream
+        }
+      });
+
+      source.addEventListener('schedule', (event) => {
+        if (disposed || es !== source) {
+          return;
+        }
+
+        try {
+          const payload = JSON.parse(
+            (event as MessageEvent<string>).data
+          ) as ContestScheduleSnapshotDTO;
+
+          scheduleVersionRef.current = payload.scheduleVersion;
+          calibrateClock(payload.serverNow);
+          setSchedule({
+            id: payload.id,
+            name: payload.name,
+            slug: payload.slug,
+            startTime: payload.startTime,
+            endTime: payload.endTime,
+          });
+          setConnectionStatus('live');
+          onScheduleChangeRef.current?.(payload);
+        } catch {
+          // Ignora payload malformado sem derrubar o stream
+        }
+      });
+
       source.addEventListener('scoreboard', (event) => {
         if (disposed || es !== source) {
           return;
@@ -130,6 +236,7 @@ export function useScoreboardStream({
           versionRef.current = payload.version;
           setQuestions(payload.questions);
           setScoreboard(payload.scoreboard);
+          setHasLiveScoreboard(true);
           setLastUpdate(
             new Date(payload.updatedAt).toLocaleTimeString('pt-BR')
           );
@@ -189,12 +296,16 @@ export function useScoreboardStream({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       closeSource();
     };
-  }, [contestId]);
+  }, [contestId, mode]);
 
   return {
     questions,
     scoreboard,
+    hasLiveScoreboard,
+    schedule,
+    clockOffsetMs,
     connectionStatus,
     lastUpdate,
+    seedInitialScoreboardVersion,
   };
 }

@@ -3,22 +3,33 @@
 import { useEffect, useState } from 'react';
 
 export default function TimeContest({
-    startTime,
-    endTime
+  startTime,
+  endTime,
+  clockOffsetMs = 0,
 }: {
-    startTime?: Date | string;
-    endTime?: Date | string;
+  startTime?: Date | string;
+  endTime?: Date | string;
+  clockOffsetMs?: number;
 }) {
   // não inicializar com `new Date()` para evitar mismatch — começa como null no server e no client
   const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
-    // montar o relógio apenas no cliente
-    const initTimeout = setTimeout(() => setNow(new Date()), 0);
-    const t = setInterval(() => setNow(new Date()), 1000);
+    const syncNow = () => setNow(new Date());
+    const initTimeout = setTimeout(syncNow, 0);
+    const t = setInterval(syncNow, 1000);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        syncNow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       clearTimeout(initTimeout);
       clearInterval(t);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -49,38 +60,42 @@ export default function TimeContest({
   if (!s || !e || !now) {
     statusLabel = null;
   } else {
-    const nowMs = now.getTime();
+    const nowMs = now.getTime() + clockOffsetMs;
     const startMs = s.getTime();
     const endMs = e.getTime();
 
     if (nowMs < startMs) {
       statusLabel = (
-        <div className="text-sm text-gray-700">
+        <div className='text-sm text-gray-700'>
           <div>Começa em</div>
-          <div className="font-mono text-lg font-bold">-{formatDuration(startMs - nowMs)}</div>
+          <div className='font-mono text-lg font-bold'>
+            -{formatDuration(startMs - nowMs)}
+          </div>
         </div>
       );
     } else if (nowMs >= startMs && nowMs < endMs) {
       statusLabel = (
-        <div className="text-sm text-gray-700">
+        <div className='text-sm text-gray-700'>
           <div>Tempo restante</div>
-          <div className="font-mono text-lg font-bold">{formatDuration(endMs - nowMs)}</div>
+          <div className='font-mono text-lg font-bold'>
+            {formatDuration(endMs - nowMs)}
+          </div>
         </div>
       );
     } else {
       statusLabel = (
-        <div className="text-sm text-red-600 font-semibold">Competição Finalizada</div>
+        <div className='text-sm text-red-600 font-semibold'>
+          Competição Finalizada
+        </div>
       );
     }
   }
 
   return (
     <div>
-        {statusLabel && (
-            <div className='text-sm text-gray-600 text-right'>
-                {statusLabel}
-            </div>
-        )}
+      {statusLabel && (
+        <div className='text-sm text-gray-600 text-right'>{statusLabel}</div>
+      )}
     </div>
   );
 }

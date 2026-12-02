@@ -33,6 +33,11 @@ export const updateContestAction = adminActionClient
       updateTag(CACHE_TAGS.contestBySlug(result.contest.slug));
     }
 
+    await publishScoreboardEvent({
+      contestId: result.contest.id,
+      reason: 'contest_updated',
+    });
+
     return {
       contest: result.contest,
       slugChanged: result.slugChanged,

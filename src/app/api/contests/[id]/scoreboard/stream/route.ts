@@ -8,6 +8,10 @@ import {
   subscribeScoreboardEvents,
 } from '@/lib/scoreboard-events';
 import {
+  getContestScheduleLightweightFingerprint,
+  getFreshContestSchedule,
+} from '@/services/contest/contest.service';
+import {
   getFreshScoreboardSnapshot,
   getScoreboardLightweightFingerprint,
 } from '@/services/scoreboard/scoreboard.service';
@@ -26,6 +30,34 @@ function resolveStreamTtlMs(): number {
     return configured;
   }
   return 50_000;
+}
+
+function parseCompositeEventId(lastEventId: string | null): {
+  scoreboardSince: string | null;
+  scheduleSince: string | null;
+} {
+  if (!lastEventId) {
+    return { scoreboardSince: null, scheduleSince: null };
+  }
+
+  if (lastEventId.includes('|') || lastEventId.startsWith('sb:') || lastEventId.startsWith('sc:')) {
+    let scoreboardSince: string | null = null;
+    let scheduleSince: string | null = null;
+
+    for (const part of lastEventId.split('|')) {
+      if (part.startsWith('sb:')) {
+        const value = part.slice(3).trim();
+        scoreboardSince = value || null;
+      } else if (part.startsWith('sc:')) {
+        const value = part.slice(3).trim();
+        scheduleSince = value || null;
+      }
+    }
+
+    return { scoreboardSince, scheduleSince };
+  }
+
+  return { scoreboardSince: lastEventId, scheduleSince: null };
 }
 
 export async function GET(
@@ -71,9 +103,20 @@ export async function GET(
     return NextResponse.json({ error: 'Acesso negado' }, { status: 403 });
   }
 
+  const mode =
+    request.nextUrl.searchParams.get('mode') === 'schedule'
+      ? 'schedule'
+      : 'full';
+  const parsedLastEventId = parseCompositeEventId(
+    request.headers.get('last-event-id')
+  );
   const since =
-    request.headers.get('last-event-id') ||
+    parsedLastEventId.scoreboardSince ||
     request.nextUrl.searchParams.get('since') ||
+    null;
+  const scheduleSince =
+    parsedLastEventId.scheduleSince ||
+    request.nextUrl.searchParams.get('scheduleSince') ||
     null;
 
   const encoder = new TextEncoder();
@@ -84,15 +127,23 @@ export async function GET(
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
-      let lastSentVersion: string | null = since;
-      let lastFingerprint: string | null = null;
-      let isPushing = false;
-      let pendingPush = false;
-      let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+      let lastSentScoreboardVersion: string | null = since;
+      let lastSentScheduleVersion: string | null = scheduleSince;
+      let lastScoreboardFingerprint: string | null = null;
+      let lastScheduleFingerprint: string | null = null;
+      let isPushingScoreboard = false;
+      let pendingScoreboardPush = false;
+      let isPushingSchedule = false;
+      let pendingSchedulePush = false;
+      let debounceScoreboardTimer: ReturnType<typeof setTimeout> | null = null;
+      let debounceScheduleTimer: ReturnType<typeof setTimeout> | null = null;
       let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
       let fallbackTimer: ReturnType<typeof setInterval> | null = null;
       let ttlTimer: ReturnType<typeof setTimeout> | null = null;
       let unsubscribe: (() => void) | null = null;
+
+      const formatEventId = () =>
+        `sb:${lastSentScoreboardVersion ?? ''}|sc:${lastSentScheduleVersion ?? ''}`;
 
       const cleanup = () => {
         if (closed) {
@@ -100,9 +151,13 @@ export async function GET(
         }
         closed = true;
 
-        if (debounceTimer) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
+        if (debounceScoreboardTimer) {
+          clearTimeout(debounceScoreboardTimer);
+          debounceScoreboardTimer = null;
+        }
+        if (debounceScheduleTimer) {
+          clearTimeout(debounceScheduleTimer);
+          debounceScheduleTimer = null;
         }
         if (heartbeatTimer) {
           clearInterval(heartbeatTimer);
@@ -142,54 +197,120 @@ export async function GET(
         }
       };
 
-      const pushFreshSnapshot = async () => {
+      const pushFreshSchedule = async (forceSyncOnMatch = false) => {
         if (closed) {
           return;
         }
 
-        if (isPushing) {
-          pendingPush = true;
+        if (isPushingSchedule) {
+          pendingSchedulePush = true;
           return;
         }
 
-        isPushing = true;
+        isPushingSchedule = true;
         try {
+          let sentScheduleOnFirstPass = false;
           do {
-            pendingPush = false;
-            const snapshot = await getFreshScoreboardSnapshot(contestId);
+            pendingSchedulePush = false;
+            const schedule = await getFreshContestSchedule(contestId);
+            if (closed) {
+              return;
+            }
 
-            if (!closed && snapshot.version !== lastSentVersion) {
-              lastSentVersion = snapshot.version;
+            if (!schedule) {
               sendRaw(
-                `id: ${snapshot.version}\nevent: scoreboard\ndata: ${JSON.stringify(snapshot)}\n\n`
+                `event: sync\ndata: ${JSON.stringify({ serverNow: new Date().toISOString() })}\n\n`
+              );
+              return;
+            }
+
+            if (schedule.scheduleVersion !== lastSentScheduleVersion) {
+              lastSentScheduleVersion = schedule.scheduleVersion;
+              sentScheduleOnFirstPass = true;
+              sendRaw(
+                `id: ${formatEventId()}\nevent: schedule\ndata: ${JSON.stringify(schedule)}\n\n`
+              );
+            } else if (forceSyncOnMatch && !sentScheduleOnFirstPass) {
+              sendRaw(
+                `event: sync\ndata: ${JSON.stringify({ serverNow: schedule.serverNow })}\n\n`
               );
             }
-          } while (pendingPush && !closed);
+          } while (pendingSchedulePush && !closed);
+        } catch (err) {
+          log(APP_NAME, 'WARNING', 'Erro ao gerar snapshot SSE de horário', {
+            contestId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          isPushingSchedule = false;
+        }
+      };
+
+      const pushFreshScoreboard = async () => {
+        if (closed || mode !== 'full') {
+          return;
+        }
+
+        if (isPushingScoreboard) {
+          pendingScoreboardPush = true;
+          return;
+        }
+
+        isPushingScoreboard = true;
+        try {
+          do {
+            pendingScoreboardPush = false;
+            const snapshot = await getFreshScoreboardSnapshot(contestId);
+
+            if (!closed && snapshot.version !== lastSentScoreboardVersion) {
+              lastSentScoreboardVersion = snapshot.version;
+              sendRaw(
+                `id: ${formatEventId()}\nevent: scoreboard\ndata: ${JSON.stringify(snapshot)}\n\n`
+              );
+            }
+          } while (pendingScoreboardPush && !closed);
         } catch (err) {
           log(APP_NAME, 'WARNING', 'Erro ao gerar snapshot SSE do placar', {
             contestId,
             error: err instanceof Error ? err.message : String(err),
           });
         } finally {
-          isPushing = false;
+          isPushingScoreboard = false;
         }
       };
 
-      const schedulePush = () => {
-        if (closed || debounceTimer) {
+      const scheduleScoreboardPush = () => {
+        if (closed || mode !== 'full' || debounceScoreboardTimer) {
           return;
         }
 
-        debounceTimer = setTimeout(() => {
-          debounceTimer = null;
-          void pushFreshSnapshot();
+        debounceScoreboardTimer = setTimeout(() => {
+          debounceScoreboardTimer = null;
+          void pushFreshScoreboard();
+        }, DEBOUNCE_MS);
+      };
+
+      const scheduleSchedulePush = () => {
+        if (closed || debounceScheduleTimer) {
+          return;
+        }
+
+        debounceScheduleTimer = setTimeout(() => {
+          debounceScheduleTimer = null;
+          void pushFreshSchedule(false);
         }, DEBOUNCE_MS);
       };
 
       sendRaw('retry: 1500\n\n');
 
-      unsubscribe = subscribeScoreboardEvents(contestId, () => {
-        schedulePush();
+      unsubscribe = subscribeScoreboardEvents(contestId, (event) => {
+        if (event.reason === 'contest_updated') {
+          scheduleSchedulePush();
+          return;
+        }
+        if (mode === 'full') {
+          scheduleScoreboardPush();
+        }
       });
 
       request.signal.addEventListener('abort', cleanup, { once: true });
@@ -210,15 +331,35 @@ export async function GET(
 
         void (async () => {
           try {
-            const fingerprint =
-              await getScoreboardLightweightFingerprint(contestId);
+            const [nextScheduleFp, nextScoreboardFp] = await Promise.all([
+              getContestScheduleLightweightFingerprint(contestId),
+              mode === 'full'
+                ? getScoreboardLightweightFingerprint(contestId)
+                : Promise.resolve(null),
+            ]);
+
             if (closed) {
               return;
             }
-            if (lastFingerprint !== null && fingerprint !== lastFingerprint) {
-              schedulePush();
+
+            if (
+              lastScheduleFingerprint !== null &&
+              nextScheduleFp !== lastScheduleFingerprint
+            ) {
+              scheduleSchedulePush();
             }
-            lastFingerprint = fingerprint;
+            lastScheduleFingerprint = nextScheduleFp;
+
+            if (
+              mode === 'full' &&
+              lastScoreboardFingerprint !== null &&
+              nextScoreboardFp !== lastScoreboardFingerprint
+            ) {
+              scheduleScoreboardPush();
+            }
+            if (mode === 'full') {
+              lastScoreboardFingerprint = nextScoreboardFp;
+            }
           } catch (err) {
             log(APP_NAME, 'WARNING', 'Erro no fallback de fingerprint SSE', {
               contestId,
@@ -229,14 +370,25 @@ export async function GET(
       }, FALLBACK_CHECK_INTERVAL_MS);
 
       void (async () => {
-        await pushFreshSnapshot();
-        if (!closed && lastSentVersion === since) {
+        await pushFreshSchedule(true);
+        if (!closed && mode === 'full') {
+          await pushFreshScoreboard();
+        }
+        if (!closed && lastSentScoreboardVersion === since) {
           sendRaw(': connected\n\n');
         }
         if (!closed && !isPgListenHealthy()) {
           try {
-            lastFingerprint =
-              await getScoreboardLightweightFingerprint(contestId);
+            const [schedFp, sbFp] = await Promise.all([
+              getContestScheduleLightweightFingerprint(contestId),
+              mode === 'full'
+                ? getScoreboardLightweightFingerprint(contestId)
+                : Promise.resolve(null),
+            ]);
+            lastScheduleFingerprint = schedFp;
+            if (mode === 'full') {
+              lastScoreboardFingerprint = sbFp;
+            }
           } catch {
             // Será reavaliado no próximo ciclo de fallback
           }

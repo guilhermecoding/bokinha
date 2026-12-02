@@ -203,12 +203,28 @@ export async function deleteStudent(
 export async function getUserContestMembership(
   userId: string
 ): Promise<UserContestMembershipDTO | null> {
-  return prisma.user.findUnique({
+  const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
       contestId: true,
       role: true,
+      contest: {
+        select: {
+          slug: true,
+        },
+      },
     },
   });
+
+  if (!user) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    contestId: user.contestId,
+    contestSlug: user.contest?.slug ?? null,
+    role: user.role,
+  };
 }

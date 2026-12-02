@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Table,
@@ -12,12 +13,14 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import Balloon from '@/components/Balloon';
+import Section from '@/components/Section';
 import { useRankChanges } from '@/hooks/use-rank-changes';
 import {
   useScoreboardStream,
   type ScoreboardConnectionStatus,
 } from '@/hooks/use-scoreboard-stream';
 import { cn } from '@/lib/utils';
+import type { ContestScheduleSnapshotDTO } from '@/services/contest/contest.type';
 import type { QuestionDTO } from '@/services/question/question.type';
 import type {
   ScoreboardEntryDTO,
@@ -60,18 +63,48 @@ function statusBadge(status: ScoreboardConnectionStatus) {
 
 export default function Scoreboard({
   contestId,
+  initialContestName,
+  initialContestSlug,
+  initialScheduleVersion,
+  role,
   initialQuestions,
   initialScoreboard,
   initialVersion,
 }: {
   contestId: string;
+  initialContestName: string;
+  initialContestSlug: string;
+  initialScheduleVersion: string;
+  role: 'ADMIN' | 'STUDENT';
   initialQuestions: QuestionDTO[];
   initialScoreboard: ScoreboardEntryDTO[];
   initialVersion: string;
 }) {
+  const router = useRouter();
+  const currentSlugRef = useRef(initialContestSlug);
+
+  useEffect(() => {
+    currentSlugRef.current = initialContestSlug;
+  }, [initialContestSlug]);
+
+  const handleScheduleChange = useCallback(
+    (next: ContestScheduleSnapshotDTO) => {
+      if (next.slug && next.slug !== currentSlugRef.current) {
+        currentSlugRef.current = next.slug;
+        const target =
+          role === 'ADMIN'
+            ? `/admin/contest/${next.slug}/score`
+            : `/team/${next.slug}/score`;
+        router.replace(target);
+      }
+    },
+    [role, router]
+  );
+
   const {
     questions: questionsState,
     scoreboard,
+    schedule,
     connectionStatus,
     lastUpdate,
   } = useScoreboardStream({
@@ -79,7 +112,11 @@ export default function Scoreboard({
     initialQuestions,
     initialScoreboard,
     initialVersion,
+    initialScheduleVersion,
+    onScheduleChange: handleScheduleChange,
   });
+
+  const contestName = schedule?.name ?? initialContestName;
 
   const orderedUserIds = useMemo(
     () => scoreboard.map((entry) => entry.user.id),
@@ -97,8 +134,14 @@ export default function Scoreboard({
   const badge = statusBadge(connectionStatus);
 
   return (
-    <MotionConfig reducedMotion='user'>
-      <Table className='bg-white border border-gray-400 text-lg border-separate border-spacing-0'>
+    <>
+      <Section className='flex justify-center'>
+        <h1 className='font-bold text-4xl text-gray-800'>{contestName}</h1>
+      </Section>
+
+      <Section className='mt-4'>
+        <MotionConfig reducedMotion='user'>
+          <Table className='bg-white border border-gray-400 text-lg border-separate border-spacing-0'>
         <TableCaption>
           <span className='inline-flex items-center gap-3'>
             <span className='inline-flex items-center gap-1.5 font-medium'>
@@ -228,6 +271,8 @@ export default function Scoreboard({
           )}
         </TableBody>
       </Table>
-    </MotionConfig>
+        </MotionConfig>
+      </Section>
+    </>
   );
 }

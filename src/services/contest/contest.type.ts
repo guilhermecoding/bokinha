@@ -12,6 +12,19 @@ export type ContestDetailDTO = ContestSummaryDTO & {
   questionCount: number;
 };
 
+export type ContestScheduleDTO = {
+  id: string;
+  name: string;
+  slug: string;
+  startTime: string;
+  endTime: string;
+};
+
+export type ContestScheduleSnapshotDTO = ContestScheduleDTO & {
+  scheduleVersion: string;
+  serverNow: string;
+};
+
 export type CreateContestServiceInput = {
   name: string;
   adminPassword: string;

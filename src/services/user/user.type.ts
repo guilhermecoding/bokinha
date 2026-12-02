@@ -35,5 +35,6 @@ export type DeleteStudentResult = {
 export type UserContestMembershipDTO = {
   id: string;
   contestId: string | null;
+  contestSlug: string | null;
   role: Role;
 };

@@ -1,17 +1,15 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { IconExternalLink } from '@tabler/icons-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import BoxContainer from '@/components/BoxContainer';
 import { useRankChanges } from '@/hooks/use-rank-changes';
-import {
-  useScoreboardStream,
-  type ScoreboardConnectionStatus,
-} from '@/hooks/use-scoreboard-stream';
+import type { ScoreboardConnectionStatus } from '@/hooks/use-scoreboard-stream';
 import { cn } from '@/lib/utils';
 import type { ScoreboardEntryDTO } from '@/services/scoreboard/scoreboard.type';
+import { useTeamContestStream } from './TeamContestStreamContext';
 
 const ROW_LAYOUT_TRANSITION = {
   layout: {
@@ -43,22 +41,25 @@ function statusIndicator(status: ScoreboardConnectionStatus) {
 }
 
 export default function ContainerScoreboard({
-  contestId,
   slug,
   initialScoreboard,
   initialVersion,
 }: {
-  contestId: string;
+  contestId?: string;
   slug: string;
   initialScoreboard: ScoreboardEntryDTO[];
   initialVersion: string;
 }) {
-  const { scoreboard, connectionStatus } = useScoreboardStream({
-    contestId,
-    initialQuestions: [],
-    initialScoreboard,
-    initialVersion,
-  });
+  const streamCtx = useTeamContestStream();
+  const registerVersion = streamCtx?.registerInitialScoreboardVersion;
+
+  useEffect(() => {
+    registerVersion?.(initialVersion);
+  }, [registerVersion, initialVersion]);
+
+  const scoreboard = streamCtx?.scoreboard ?? initialScoreboard;
+  const connectionStatus = streamCtx?.connectionStatus ?? 'connecting';
+  const liveSlug = streamCtx?.contestSlug || slug;
 
   const orderedUserIds = useMemo(
     () => scoreboard.map((entry) => entry.user.id),
@@ -74,7 +75,7 @@ export default function ContainerScoreboard({
       <div className='w-full flex flex-col gap-2 justify-between items-center px-4 py-2'>
         <Link
           className='text-muted-foreground text-lg flex items-center'
-          href={`/team/${slug}/score`}
+          href={`/team/${liveSlug}/score`}
           target='_blank'
           rel='noopener noreferrer'
         >

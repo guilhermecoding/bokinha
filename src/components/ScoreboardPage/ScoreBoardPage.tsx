@@ -1,13 +1,16 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import Page from '@/components/Page';
-import Section from '@/components/Section';
 import { requireAdminSession, requireStudentSession } from '@/lib/auth';
-import { getContestBySlug } from '@/services/contest/contest.service';
+import {
+  computeContestScheduleVersion,
+  getContestBySlug,
+} from '@/services/contest/contest.service';
 import { listQuestionsByContest } from '@/services/question/question.service';
 import {
   computeScoreboardVersion,
   getContestScoreboard,
 } from '@/services/scoreboard/scoreboard.service';
+import { getUserContestMembership } from '@/services/user/user.service';
 import Scoreboard from './_components/Scoreboard';
 
 export default async function ScoreboardPage({
@@ -19,15 +22,20 @@ export default async function ScoreboardPage({
 }) {
   const { slug_contest: slugContest } = await params;
 
-  if (role === 'ADMIN') {
-    await requireAdminSession();
-  } else {
-    await requireStudentSession(slugContest);
-  }
+  const session =
+    role === 'ADMIN'
+      ? await requireAdminSession()
+      : await requireStudentSession(slugContest);
 
   const contest = await getContestBySlug(slugContest);
 
   if (!contest) {
+    if (role === 'STUDENT') {
+      const membership = await getUserContestMembership(session.user.id);
+      if (membership?.contestSlug && membership.contestSlug !== slugContest) {
+        redirect(`/team/${membership.contestSlug}/score`);
+      }
+    }
     notFound();
   }
 
@@ -40,21 +48,20 @@ export default async function ScoreboardPage({
     questions,
     scoreboardData.scoreboard
   );
+  const initialScheduleVersion = computeContestScheduleVersion(contest);
 
   return (
     <Page>
-      <Section className='flex justify-center'>
-        <h1 className='font-bold text-4xl text-gray-800'>{contest.name}</h1>
-      </Section>
-
-      <Section className='mt-4'>
-        <Scoreboard
-          contestId={contest.id}
-          initialQuestions={questions}
-          initialScoreboard={scoreboardData.scoreboard}
-          initialVersion={initialVersion}
-        />
-      </Section>
+      <Scoreboard
+        contestId={contest.id}
+        initialContestName={contest.name}
+        initialContestSlug={contest.slug}
+        initialScheduleVersion={initialScheduleVersion}
+        role={role}
+        initialQuestions={questions}
+        initialScoreboard={scoreboardData.scoreboard}
+        initialVersion={initialVersion}
+      />
     </Page>
   );
 }
