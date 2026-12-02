@@ -22,16 +22,24 @@ async function main() {
 
   // Criar ADMIN
   // ATENÇÃO: O Role deve ser maiúsculo 'ADMIN' se seu enum for ADMIN
-  await prisma.user.upsert({
-    where: { email: 'admin@bokinha.com' },
-    update: {},
-    create: {
-      name: 'Professor Admin',
+  const existingAdmin = await prisma.user.findFirst({
+    where: {
       email: 'admin@bokinha.com',
-      password: passwordHash,
-      role: Role.ADMIN
-    }
+      role: Role.ADMIN,
+    },
+    select: { id: true },
   });
+
+  if (!existingAdmin) {
+    await prisma.user.create({
+      data: {
+        name: 'Professor Admin',
+        email: 'admin@bokinha.com',
+        password: passwordHash,
+        role: Role.ADMIN,
+      },
+    });
+  }
 
   // Criar Maratona
   const contestAdminPasswordHash = await bcrypt.hash('senha-da-mesa', 10);
